@@ -19,7 +19,7 @@ from .agent import Agent, translate_to_english
 from .llm import Router, router_from_env
 from .events import ALL, bus
 from .outputs import render_pdf, send_receipt
-from .schema import list_forms, load_form
+from .schema import get_active_form_id, list_forms, load_form, set_active_form_id
 from .session import CallSession
 from .store import Store
 
@@ -77,7 +77,7 @@ app.add_middleware(
 
 # ---------------- models ----------------
 class StartCall(BaseModel):
-    form_id: str = "scholarship_v1"
+    form_id: str | None = None  # None = the active form chosen on the dashboard
     caller: str | None = None
     channel: str = "web"
     greeting_language: str = "Hindi"
@@ -113,7 +113,7 @@ async def _translate_new_lines(c: LiveCall, start: int) -> None:
 def _after_turn(c: LiveCall, first_new_line: int) -> None:
     s = c.session
     if s.status == "submitted" and c.receipt is None:
-        c.receipt = send_receipt(s)
+        c.receipt = s.receipt = send_receipt(s)
         bus.publish(s.id, {"type": "receipt", "call_id": s.id, **c.receipt})
     state.store.save(s)
     asyncio.create_task(_translate_new_lines(c, first_new_line))
@@ -165,8 +165,43 @@ def llm_status() -> dict:
 
 @app.get("/api/forms")
 def forms() -> list[dict]:
-    return [{"form_id": f.form_id, "title": f.title, "organisation": f.organisation, "fields": len(f.fields)}
+    active = get_active_form_id()
+    return [{"form_id": f.form_id, "title": f.title, "organisation": f.organisation, "category": f.category,
+             "brand": f.brand.model_dump(), "fields": len(f.fields), "active": f.form_id == active}
             for f in list_forms()]
+
+
+@app.get("/api/forms/{form_id}/pdf")
+def form_pdf(form_id: str) -> Response:
+    """Blank, printable template of the form."""
+    from .pdfdesign import render_form_pdf
+
+    try:
+        f = load_form(form_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return Response(render_form_pdf(f, None, phone_line=os.getenv("BOLO_PHONE") or None),
+                    media_type="application/pdf",
+                    headers={"Content-Disposition": f'inline; filename="{form_id}.pdf"'})
+
+
+class ActiveForm(BaseModel):
+    form_id: str
+
+
+@app.get("/api/active-form")
+def active_form() -> dict:
+    return {"form_id": get_active_form_id()}
+
+
+@app.put("/api/active-form")
+def put_active_form(body: ActiveForm) -> dict:
+    try:
+        set_active_form_id(body.form_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    bus.publish(ALL, {"type": "active_form", "call_id": "", "form_id": body.form_id})
+    return {"form_id": body.form_id}
 
 
 @app.get("/api/forms/{form_id}")
@@ -181,7 +216,7 @@ def form(form_id: str) -> dict:
 @app.post("/api/calls")
 def start_call(body: StartCall) -> dict:
     try:
-        f = load_form(body.form_id)
+        f = load_form(body.form_id or get_active_form_id())
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
     s = CallSession(f, caller=body.caller, channel=body.channel)
@@ -225,6 +260,18 @@ def end_call(call_id: str) -> dict:
     c.session.end()
     state.store.save(c.session)  # keep in memory so the PDF stays downloadable (MVP)
     return c.session.snapshot()
+
+
+@app.delete("/api/calls/{call_id}")
+def delete_call(call_id: str) -> dict:
+    """Remove a call record (test calls, mistakes). A live call is ended first."""
+    c = state.calls.pop(call_id, None)
+    if c and c.session.status == "active":
+        c.session.end()
+    if not state.store.delete(call_id) and not c:
+        raise HTTPException(404, f"No call {call_id}")
+    bus.publish(ALL, {"type": "deleted", "call_id": call_id})
+    return {"deleted": call_id}
 
 
 @app.get("/api/calls/{call_id}/pdf")

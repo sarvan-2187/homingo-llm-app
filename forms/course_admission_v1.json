@@ -1,0 +1,92 @@
+{
+  "form_id": "course_admission_v1",
+  "title": "Skill Course Admission Application",
+  "organisation": "SkillUp Academy",
+  "category": "Education",
+  "brand": {
+    "name": "SkillUp Academy",
+    "color": "#2563eb",
+    "tagline": "Learn a skill. Get a better job."
+  },
+  "description": "Short, job-focused courses taught in your language. Fill in this form to reserve your seat in the next batch.",
+  "intro": "This call takes an admission application for a SkillUp Academy job-skills course.",
+  "fields": [
+    {
+      "id": "full_name",
+      "label": "Full name",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "phone",
+      "label": "Mobile number",
+      "type": "phone",
+      "required": true,
+      "help": "A 10-digit mobile number. Your admission SMS goes to this number."
+    },
+    {
+      "id": "dob",
+      "label": "Date of birth",
+      "type": "date",
+      "required": true
+    },
+    {
+      "id": "course",
+      "label": "Course",
+      "type": "choice",
+      "required": true,
+      "options": [
+        "spoken English",
+        "computer basics",
+        "Tally accounting",
+        "electrician",
+        "tailoring",
+        "beautician"
+      ],
+      "help": "Tally accounting teaches billing and GST accounts on a computer for shop and office jobs."
+    },
+    {
+      "id": "education",
+      "label": "Highest education",
+      "type": "choice",
+      "required": true,
+      "options": [
+        "below 10th",
+        "10th pass",
+        "12th pass",
+        "diploma / ITI",
+        "graduate"
+      ]
+    },
+    {
+      "id": "batch",
+      "label": "Preferred batch",
+      "type": "choice",
+      "required": true,
+      "options": [
+        "weekday morning",
+        "weekday evening",
+        "weekend"
+      ]
+    },
+    {
+      "id": "learning_language",
+      "label": "Language you want to learn in",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "city",
+      "label": "City",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "start_date",
+      "label": "Want to start from",
+      "type": "date",
+      "when": "future",
+      "required": true
+    }
+  ]
+}

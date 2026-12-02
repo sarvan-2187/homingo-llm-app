@@ -50,6 +50,8 @@ class CallSession:
         self.status: Status = "active"
         self.reference: str | None = None
         self.handoff_reason: str | None = None
+        self.llm: dict[str, Any] | None = None  # provider answering now, for the dashboard
+        self.receipt: dict[str, Any] | None = None  # how the receipt was delivered
         self.started_at = time.time()
         self.ended_at: float | None = None
         self.fields: dict[str, FieldState] = {f.id: FieldState() for f in form.fields}
@@ -187,6 +189,8 @@ class CallSession:
             "status": self.status,
             "reference": self.reference,
             "handoff_reason": self.handoff_reason,
+            "llm": self.llm,
+            "receipt": self.receipt,
             "started_at": self.started_at,
             "ended_at": self.ended_at,
             "fields": [

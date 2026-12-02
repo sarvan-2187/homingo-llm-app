@@ -22,7 +22,14 @@ export type Line = {
   ts: number;
 };
 
-export type Receipt = { sent: boolean; to?: string; body?: string; reason?: string };
+export type Receipt = {
+  sent: boolean;
+  channel?: string | null;
+  to?: string;
+  body?: string;
+  reason?: string;
+  attempts?: { channel: string; ok: boolean; error?: string }[];
+};
 
 export type Call = {
   id: string;
@@ -39,7 +46,7 @@ export type Call = {
   fields: FieldView[];
   flagged: string[];
   transcript: Line[];
-  receipt?: Receipt;
+  receipt?: Receipt | null;
   error?: string;
   llm?: { provider: string; model: string; failed: string | null };
 };
@@ -55,7 +62,9 @@ export type BoloEvent =
   | { type: "handoff"; call_id: string; reason: string }
   | { type: "ended"; call_id: string; status: Call["status"] }
   | { type: "error"; call_id: string; error: string }
-  | { type: "llm"; call_id: string; provider: string; model: string; failed: string | null };
+  | { type: "llm"; call_id: string; provider: string; model: string; failed: string | null }
+  | { type: "deleted"; call_id: string }
+  | { type: "active_form"; call_id: string; form_id: string };
 
 export type Calls = Record<string, Call>;
 
@@ -63,6 +72,12 @@ const LOW_CONFIDENCE = 0.6;
 
 export function applyEvent(calls: Calls, ev: BoloEvent): Calls {
   if (ev.type === "call_started") return { ...calls, [ev.call_id]: ev.snapshot };
+  if (ev.type === "deleted") {
+    const rest = { ...calls };
+    delete rest[ev.call_id];
+    return rest;
+  }
+  if (ev.type === "active_form") return calls;
   const c = calls[ev.call_id];
   if (!c) return calls; // unknown call: caller should fetch its snapshot
   const next: Call = { ...c };
@@ -94,7 +109,9 @@ export function applyEvent(calls: Calls, ev: BoloEvent): Calls {
       next.reference = ev.reference;
       break;
     case "receipt":
-      next.receipt = { sent: ev.sent, to: ev.to, body: ev.body, reason: ev.reason };
+      next.receipt = {
+        sent: ev.sent, channel: ev.channel, to: ev.to, body: ev.body, reason: ev.reason, attempts: ev.attempts,
+      };
       break;
     case "handoff":
       next.status = "handoff";

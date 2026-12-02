@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
@@ -25,13 +25,24 @@ class FormField(BaseModel):
     length: int | None = None
     min: float | None = None
     max: float | None = None
+    when: Literal["past", "future", "any"] = "past"  # dates: birth dates are past, bookings future
+
+
+class Brand(BaseModel):
+    name: str = "Bolo"
+    color: str = "#ea580c"          # accent colour for the PDF and dashboard
+    tagline: str = ""
 
 
 class FormSchema(BaseModel):
     form_id: str
     title: str
     organisation: str = ""
-    intro: str = ""
+    intro: str = ""                 # what the agent says this call is for
+    description: str = ""           # what the printed form says
+    category: str = "general"
+    listed: bool = True  # False = kept for tests/archive, hidden from the dashboard
+    brand: Brand = PField(default_factory=Brand)
     fields: list[FormField] = PField(default_factory=list)
 
     def field(self, field_id: str) -> FormField:
@@ -69,8 +80,11 @@ def normalise(field: FormField, raw: object) -> str:
                 d = datetime.strptime(cleaned, fmt).date()
             except ValueError:
                 continue
-            if not (date(1900, 1, 1) <= d <= date.today()):
+            today = date.today()
+            if field.when == "past" and not (date(1900, 1, 1) <= d <= today):
                 raise ValidationError(f"{field.label} {d.isoformat()} is not a real past date.")
+            if field.when == "future" and not (today <= d <= today + timedelta(days=365)):
+                raise ValidationError(f"{field.label} must be between today ({today.isoformat()}) and one year ahead.")
             return d.isoformat()
         raise ValidationError(f"Could not read '{value}' as a date. Send it as YYYY-MM-DD.")
 
@@ -119,5 +133,26 @@ def load_form(form_id: str, forms_dir: Path = FORMS_DIR) -> FormSchema:
     return FormSchema.model_validate(json.loads(path.read_text()))
 
 
-def list_forms(forms_dir: Path = FORMS_DIR) -> list[FormSchema]:
-    return [FormSchema.model_validate(json.loads(p.read_text())) for p in sorted(forms_dir.glob("*.json"))]
+def list_forms(forms_dir: Path = FORMS_DIR, include_hidden: bool = False) -> list[FormSchema]:
+    forms = [FormSchema.model_validate(json.loads(p.read_text())) for p in sorted(forms_dir.glob("*.json"))]
+    return forms if include_hidden else [f for f in forms if f.listed]
+
+
+DEFAULT_FORM = "delivery_partner_v1"
+_ACTIVE_FILE = FORMS_DIR / ".active"
+
+
+def get_active_form_id() -> str:
+    """Form the phone line uses for new calls (set from the dashboard)."""
+    try:
+        fid = _ACTIVE_FILE.read_text().strip()
+        if (FORMS_DIR / f"{fid}.json").exists():
+            return fid
+    except OSError:
+        pass
+    return DEFAULT_FORM
+
+
+def set_active_form_id(form_id: str) -> None:
+    load_form(form_id)  # raises KeyError if missing
+    _ACTIVE_FILE.write_text(form_id)

@@ -22,7 +22,11 @@
       "id": "gender",
       "label": "Gender",
       "type": "choice",
-      "options": ["female", "male", "other"],
+      "options": [
+        "female",
+        "male",
+        "other"
+      ],
       "required": true
     },
     {
@@ -44,7 +48,13 @@
       "id": "category",
       "label": "Social category",
       "type": "choice",
-      "options": ["SC", "ST", "OBC", "EWS", "General"],
+      "options": [
+        "SC",
+        "ST",
+        "OBC",
+        "EWS",
+        "General"
+      ],
       "required": true,
       "help": "The category written on the student's caste or community certificate. EWS means economically weaker section."
     },
@@ -77,5 +87,6 @@
       "type": "text",
       "required": true
     }
-  ]
+  ],
+  "listed": false
 }

@@ -1,0 +1,98 @@
+{
+  "form_id": "rental_application_v1",
+  "title": "Rental Home Application",
+  "organisation": "NestEasy Homes",
+  "category": "Housing",
+  "brand": {
+    "name": "NestEasy",
+    "color": "#0d9488",
+    "tagline": "Find your next home by phone."
+  },
+  "description": "Tell us what you are looking for. NestEasy will share verified homes that match your budget and move-in date.",
+  "intro": "This call takes an application to rent a home through NestEasy. We will call you back with homes that match.",
+  "fields": [
+    {
+      "id": "full_name",
+      "label": "Full name",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "phone",
+      "label": "Mobile number",
+      "type": "phone",
+      "required": true,
+      "help": "A 10-digit mobile number. Matching homes are sent to this number."
+    },
+    {
+      "id": "city",
+      "label": "City",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "preferred_area",
+      "label": "Preferred area",
+      "type": "text",
+      "required": true,
+      "help": "The locality you want to live in, or near which office or school."
+    },
+    {
+      "id": "home_type",
+      "label": "Home type",
+      "type": "choice",
+      "required": true,
+      "options": [
+        "1RK",
+        "1BHK",
+        "2BHK",
+        "3BHK",
+        "PG / shared room"
+      ],
+      "help": "1RK is one room and a kitchen. 1BHK is one bedroom, hall and kitchen."
+    },
+    {
+      "id": "monthly_budget",
+      "label": "Monthly rent budget (rupees)",
+      "type": "number",
+      "min": 1000,
+      "max": 500000,
+      "required": true,
+      "help": "The most you can pay as rent each month, in rupees."
+    },
+    {
+      "id": "move_in_date",
+      "label": "Move-in date",
+      "type": "date",
+      "when": "future",
+      "required": true
+    },
+    {
+      "id": "occupants",
+      "label": "Number of people who will live there",
+      "type": "number",
+      "min": 1,
+      "max": 20,
+      "required": true
+    },
+    {
+      "id": "occupation",
+      "label": "Occupation",
+      "type": "text",
+      "required": true,
+      "help": "Your work, for example software engineer, driver, student or shop owner."
+    },
+    {
+      "id": "pets",
+      "label": "Pets",
+      "type": "choice",
+      "options": [
+        "no pets",
+        "dog",
+        "cat",
+        "other"
+      ],
+      "required": true
+    }
+  ]
+}

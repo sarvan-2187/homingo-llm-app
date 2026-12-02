@@ -33,6 +33,18 @@ class Store:
             )"""
         )
         self.db.commit()
+        self._close_stale()
+
+    def _close_stale(self) -> None:
+        """Calls still 'active' in the DB come from a previous server run; they can't continue."""
+        rows = self.db.execute("SELECT id, snapshot FROM calls WHERE status='active'").fetchall()
+        for r in rows:
+            snap = json.loads(r["snapshot"])
+            snap["status"] = "ended"
+            snap["ended_at"] = snap.get("ended_at") or time.time()
+            self.db.execute("UPDATE calls SET status='ended', ended_at=?, snapshot=? WHERE id=?",
+                            (snap["ended_at"], json.dumps(snap, ensure_ascii=False), r["id"]))
+        self.db.commit()
 
     def add(self, session: CallSession) -> CallSession:
         self.live[session.id] = session
@@ -56,6 +68,12 @@ class Store:
             if s.ended_at is None:
                 s.ended_at = time.time()
             self.save(s)
+
+    def delete(self, call_id: str) -> bool:
+        self.live.pop(call_id, None)
+        cur = self.db.execute("DELETE FROM calls WHERE id=?", (call_id,))
+        self.db.commit()
+        return cur.rowcount > 0
 
     def list_calls(self, limit: int = 100) -> list[dict[str, Any]]:
         live_ids = set(self.live)

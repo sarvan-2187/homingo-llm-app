@@ -5,6 +5,7 @@ The LLM comes from a Router, so the call keeps going when one provider runs out 
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any, AsyncIterator
 
 from .llm import AllProvidersFailed, Final, Router, TextDelta, router_from_env
@@ -54,7 +55,8 @@ class Agent:
     def _on_switch(self, provider: str, model: str, failed: str | None) -> None:
         if provider != self.provider or failed:
             self.provider = provider
-            self.session.emit("llm", provider=provider, model=model, failed=failed)
+            self.session.llm = {"provider": provider, "model": model, "failed": failed}
+            self.session.emit("llm", **self.session.llm)
 
     async def greet(self) -> AsyncIterator[str]:
         """Agent speaks first when the call connects."""
@@ -67,7 +69,10 @@ class Agent:
 
         Keeps every request small, so free-tier token-per-minute limits last much longer.
         """
-        system = (self.system + "\n\nCURRENT FORM STATE (trust this over older messages):\n"
+        today = date.today()
+        system = (self.system + f"\n\nToday is {today:%A %d %B %Y} ({today.isoformat()}). Use it for words like "
+                  "'today', 'kal', 'parso', 'next Monday'."
+                  + "\n\nCURRENT FORM STATE (trust this over older messages):\n"
                   + self.session.state_summary())
         user_turns = [i for i, m in enumerate(self.history) if m["role"] == "user"]
         start = user_turns[-KEEP_TURNS] if len(user_turns) > KEEP_TURNS else 0

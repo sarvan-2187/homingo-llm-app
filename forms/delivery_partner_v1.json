@@ -1,0 +1,102 @@
+{
+  "form_id": "delivery_partner_v1",
+  "title": "Delivery Partner Application",
+  "organisation": "SwiftDrop",
+  "category": "Jobs",
+  "brand": {
+    "name": "SwiftDrop",
+    "color": "#7c3aed",
+    "tagline": "Deliver with us. Earn every day."
+  },
+  "description": "Join SwiftDrop as a delivery partner. Flexible shifts, weekly payouts, and vehicle support for new partners.",
+  "intro": "This call takes a job application to become a SwiftDrop delivery partner. It takes about three minutes.",
+  "fields": [
+    {
+      "id": "full_name",
+      "label": "Full name",
+      "type": "text",
+      "required": true,
+      "help": "Your name as it is written on your ID card."
+    },
+    {
+      "id": "phone",
+      "label": "Mobile number",
+      "type": "phone",
+      "required": true,
+      "help": "A 10-digit mobile number. Your interview SMS goes to this number."
+    },
+    {
+      "id": "dob",
+      "label": "Date of birth",
+      "type": "date",
+      "required": true,
+      "help": "You must be at least 18 years old to deliver with us."
+    },
+    {
+      "id": "city",
+      "label": "City",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "area",
+      "label": "Area or locality you want to deliver in",
+      "type": "text",
+      "required": true,
+      "help": "The neighbourhood you know well, for example Anna Nagar or Koramangala."
+    },
+    {
+      "id": "vehicle",
+      "label": "Vehicle",
+      "type": "choice",
+      "required": true,
+      "options": [
+        "bicycle",
+        "scooter",
+        "motorcycle",
+        "electric scooter",
+        "no vehicle"
+      ],
+      "help": "The vehicle you will use for deliveries. If you have no vehicle, we can help you rent an electric scooter."
+    },
+    {
+      "id": "driving_licence",
+      "label": "Has a driving licence",
+      "type": "choice",
+      "required": true,
+      "options": [
+        "yes",
+        "no",
+        "applied"
+      ],
+      "help": "A licence is needed for scooters and motorcycles, not for bicycles."
+    },
+    {
+      "id": "shift",
+      "label": "Preferred shift",
+      "type": "choice",
+      "required": true,
+      "options": [
+        "morning",
+        "afternoon",
+        "evening",
+        "night",
+        "flexible"
+      ]
+    },
+    {
+      "id": "languages",
+      "label": "Languages you speak",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "start_date",
+      "label": "Can start from",
+      "type": "date",
+      "when": "future",
+      "required": true,
+      "help": "The first day you can start working."
+    }
+  ]
+}

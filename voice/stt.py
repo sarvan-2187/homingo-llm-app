@@ -2,9 +2,10 @@
 
 Two problems with stock Whisper on Indian callers, fixed here:
 1. Hindi is often detected as Urdu (same speech, different script), and then transcribed in
-   Urdu script. If Whisper picks a language we don't serve, we transcribe again with the
-   caller's known language (or the closest supported one). With the right language forced,
-   Hindi comes back in Devanagari and digits come back exact.
+   Urdu script. We run Whisper's language detection ourselves and only let our languages win
+   (STT_LANGS), then transcribe once with that language. With the right language forced,
+   Hindi comes back in Devanagari and digits come back exact. Whisper's own auto-detect is a
+   separate pass too, so this costs nothing extra.
 2. Stock faster-whisper reloads the model on every call. We keep one model per process.
 
 Two engines share this logic: faster-whisper (CUDA, the RTX 3050 box) and MLX (Apple Silicon).
@@ -30,6 +31,20 @@ NO_SPEECH = 0.6          # drop segments Whisper thinks are silence/noise
 MAX_COMPRESSION = 2.4    # drop repetitive hallucinations ("thank you thank you thank you ...")
 
 
+HINT_MARGIN = 0.5  # keep the caller's known language if it scores at least half of the best
+
+
+def choose_language(probs: dict[str, float], hint: str | None) -> str:
+    """Best language among the ones we serve. Prefers the caller's known language when close."""
+    allowed = {k: v for k, v in probs.items() if k in ALLOWED}
+    if not allowed:
+        return hint if hint in ALLOWED else "hi"
+    best = max(allowed, key=allowed.get)
+    if hint in allowed and allowed[hint] >= HINT_MARGIN * allowed[best]:
+        return hint
+    return best
+
+
 def pick_language(detected: str | None, hint: str | None) -> str | None:
     """None if the detection is fine; otherwise the language to transcribe again with."""
     if detected is None or detected in ALLOWED:
@@ -50,12 +65,23 @@ class _BoloWhisperMixin:
     def _transcribe_sync(self, audio: np.ndarray, language: str | None) -> tuple[str, str | None]:
         raise NotImplementedError
 
+    def _language_probs_sync(self, audio: np.ndarray) -> dict[str, float]:
+        raise NotImplementedError
+
+    def _detect_and_transcribe(self, audio: np.ndarray) -> tuple[str, str | None]:
+        try:
+            lang = choose_language(self._language_probs_sync(audio), self._hint)
+        except Exception as e:  # noqa: BLE001 - fall back to Whisper's own detection
+            logger.warning(f"language detection failed ({e}); using Whisper auto-detect")
+            lang = None
+        return self._transcribe_sync(audio, lang)
+
     async def run_stt(self, audio: bytes) -> AsyncGenerator[Frame, None]:
         try:
             await self.start_processing_metrics()
             x = np.frombuffer(audio, dtype=np.int16).astype(np.float32) / 32768.0
-            text, lang = await asyncio.to_thread(self._transcribe_sync, x, None)
-            retry = pick_language(lang, self._hint)
+            text, lang = await asyncio.to_thread(self._detect_and_transcribe, x)
+            retry = pick_language(lang, self._hint)  # safety net if detection fell back
             if retry:
                 logger.info(f"Whisper detected '{lang}'; transcribing again as '{retry}'")
                 text, lang = await asyncio.to_thread(self._transcribe_sync, x, retry)
@@ -86,6 +112,10 @@ class BoloWhisperSTT(_BoloWhisperMixin, WhisperSTTService):
             _MODELS[key] = self._model
         self._model = _MODELS[key]
 
+    def _language_probs_sync(self, audio):
+        _, _, all_probs = self._model.detect_language(audio=audio)
+        return dict(all_probs)
+
     def _transcribe_sync(self, audio, language):
         segments, info = self._model.transcribe(audio, language=language, beam_size=1,
                                                 vad_filter=False, condition_on_previous_text=False)
@@ -95,6 +125,17 @@ class BoloWhisperSTT(_BoloWhisperMixin, WhisperSTTService):
 
 # ---------------- MLX (Apple Silicon) ----------------
 class BoloMLXWhisperSTT(_BoloWhisperMixin, WhisperSTTServiceMLX):
+    def _language_probs_sync(self, audio):
+        import mlx.core as mx
+        from mlx_whisper.audio import N_FRAMES, N_SAMPLES, log_mel_spectrogram, pad_or_trim
+        from mlx_whisper.transcribe import ModelHolder
+
+        model = ModelHolder.get_model(str(self._settings.model), mx.float16)
+        mel = log_mel_spectrogram(audio, n_mels=model.dims.n_mels, padding=N_SAMPLES)
+        segment = pad_or_trim(mel, N_FRAMES, axis=-2).astype(mx.float16)
+        _, probs = model.detect_language(segment)
+        return dict(probs)
+
     def _transcribe_sync(self, audio, language):
         import mlx_whisper
 

@@ -8,3 +8,22 @@
 body {
   font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
 }
+
+/* Bolo: field confirmed pulse, language badge pop */
+@keyframes bolo-confirm {
+  0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); }
+  35% { transform: scale(1.035); box-shadow: 0 0 0 10px rgba(16, 185, 129, 0); }
+  100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+}
+@keyframes bolo-pop {
+  0% { transform: scale(0.6); opacity: 0; }
+  60% { transform: scale(1.12); opacity: 1; }
+  100% { transform: scale(1); }
+}
+@keyframes bolo-rise {
+  from { transform: translateY(12px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+.animate-confirm { animation: bolo-confirm 0.9s ease-out; }
+.animate-pop { animation: bolo-pop 0.5s ease-out; }
+.animate-rise { animation: bolo-rise 0.35s ease-out; }

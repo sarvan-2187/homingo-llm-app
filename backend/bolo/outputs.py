@@ -17,39 +17,14 @@ log = logging.getLogger("bolo.outputs")
 
 
 def render_pdf(s: CallSession) -> bytes:
-    buf = io.BytesIO()
-    c = canvas.Canvas(buf, pagesize=A4)
-    w, h = A4
-    y = h - 20 * mm
-    c.setFont("Helvetica-Bold", 15)
-    c.drawString(20 * mm, y, s.form.title)
-    y -= 7 * mm
-    c.setFont("Helvetica", 9)
-    c.drawString(20 * mm, y, f"{s.form.organisation}  ·  Filled by phone with Bolo")
-    y -= 5 * mm
-    c.drawString(20 * mm, y, f"Reference: {s.reference or '—'}   Call: {s.id}   Language: {s.language or '—'}   "
-                             f"Date: {datetime.fromtimestamp(s.started_at):%d %b %Y %H:%M}")
-    y -= 10 * mm
+    """Filled copy of the branded application form."""
+    from .pdfdesign import render_form_pdf
+
     flagged = set(s.flagged())
-    for f in s.form.fields:
-        st = s.fields[f.id]
-        c.setFont("Helvetica", 9)
-        c.drawString(20 * mm, y, f.label)
-        c.setFont("Helvetica-Bold", 11)
-        marks = []
-        if not st.confirmed:
-            marks.append("not confirmed")
-        if f.id in flagged:
-            marks.append("low confidence: review")
-        c.drawString(80 * mm, y, (st.value or "—") + (f"   [{', '.join(marks)}]" if marks else ""))
-        y -= 8 * mm
-        if y < 25 * mm:
-            c.showPage()
-            y = h - 20 * mm
-    c.setFont("Helvetica-Oblique", 8)
-    c.drawString(20 * mm, 15 * mm, "Values were read back to the caller and confirmed on the call unless marked.")
-    c.save()
-    return buf.getvalue()
+    values = {fid: {"value": st.value, "confirmed": st.confirmed, "flagged": fid in flagged}
+              for fid, st in s.fields.items() if st.value is not None}
+    return render_form_pdf(s.form, values, reference=s.reference, call_id=s.id, language=s.language,
+                           when=s.started_at, phone_line=os.getenv("BOLO_PHONE") or None)
 
 
 RECEIPT_TEMPLATES = {
@@ -68,28 +43,12 @@ def receipt_text(s: CallSession) -> str:
 
 
 def send_receipt(s: CallSession) -> dict:
-    """Send SMS via Twilio if configured; otherwise log it (demo mode). Never raises."""
-    phone = s.fields.get("phone").value if "phone" in s.fields else None
+    """Send the receipt through the first working channel (see notify.py). Never raises."""
+    from .notify import deliver
+
+    phone = s.fields["phone"].value if "phone" in s.fields else None
     to = phone or s.caller
     body = receipt_text(s)
     if not to:
-        return {"sent": False, "reason": "no phone number", "body": body}
-    to_e164 = to if to.startswith("+") else f"+91{to}"
-    sid, token, sender = (os.getenv(k) for k in ("TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_FROM"))
-    if not (sid and token and sender):
-        log.info("SMS (demo mode, not sent) to %s: %s", to_e164, body)
-        return {"sent": False, "reason": "demo mode: Twilio not configured", "to": to_e164, "body": body}
-    try:
-        import httpx
-
-        r = httpx.post(
-            f"https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json",
-            auth=(sid, token),
-            data={"To": to_e164, "From": sender, "Body": body},
-            timeout=10,
-        )
-        r.raise_for_status()
-        return {"sent": True, "to": to_e164, "body": body, "sid": r.json().get("sid")}
-    except Exception as exc:  # receipt failure must not break the call
-        log.warning("SMS failed: %s", exc)
-        return {"sent": False, "reason": str(exc), "to": to_e164, "body": body}
+        return {"sent": False, "channel": None, "reason": "no phone number", "body": body}
+    return deliver(to, body, s.reference)

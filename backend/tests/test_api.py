@@ -61,3 +61,43 @@ def test_full_call(client):
 
 def test_unknown_form_404(client):
     assert client.post("/api/calls", json={"form_id": "nope"}).status_code == 404
+
+
+def test_stale_active_calls_closed_on_startup(tmp_path):
+    import json as _json
+
+    from bolo.schema import load_form
+    from bolo.session import CallSession
+
+    s1 = Store(tmp_path / "s.db")
+    call = CallSession(load_form("scholarship_v1"))
+    s1.add(call)                        # saved as active, then the "server dies"
+    s2 = Store(tmp_path / "s.db")       # restart
+    snap = s2.load_snapshot(call.id)
+    assert snap["status"] == "ended" and snap["ended_at"]
+
+
+def test_active_form_drives_new_calls(client, tmp_path, monkeypatch):
+    from bolo import schema
+
+    monkeypatch.setattr(schema, "_ACTIVE_FILE", tmp_path / ".active")
+    listed = {f["form_id"] for f in client.get("/api/forms").json()}
+    assert "delivery_partner_v1" in listed and "scholarship_v1" not in listed   # government form hidden
+    assert client.get("/api/active-form").json()["form_id"] == "delivery_partner_v1"
+    assert client.put("/api/active-form", json={"form_id": "rental_application_v1"}).status_code == 200
+    snap = client.post("/api/calls", json={}).json()["snapshot"]
+    assert snap["form_id"] == "rental_application_v1"
+    assert client.put("/api/active-form", json={"form_id": "nope"}).status_code == 404
+
+
+def test_delete_call(client):
+    cid = client.post("/api/calls", json={}).json()["call_id"]
+    assert client.delete(f"/api/calls/{cid}").json() == {"deleted": cid}
+    assert client.get(f"/api/calls/{cid}").status_code == 404
+    assert all(c["id"] != cid for c in client.get("/api/calls").json())
+    assert client.delete(f"/api/calls/{cid}").status_code == 404
+
+
+def test_blank_form_pdf(client):
+    r = client.get("/api/forms/delivery_partner_v1/pdf")
+    assert r.status_code == 200 and r.content.startswith(b"%PDF")

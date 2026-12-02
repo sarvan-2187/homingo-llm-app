@@ -42,7 +42,7 @@ from brain import BackendBrain
 load_dotenv(override=True)
 
 API_URL = os.getenv("BOLO_API_URL", "http://localhost:8000")
-FORM_ID = os.getenv("BOLO_FORM_ID", "scholarship_v1")
+FORM_ID = os.getenv("BOLO_FORM_ID") or None  # None = whichever form is active on the dashboard
 DEFAULT_LANG = os.getenv("BOLO_DEFAULT_LANG", "hi")          # language of the greeting
 GREETING_LANGUAGE = os.getenv("BOLO_GREETING_LANGUAGE", "Hindi")
 
@@ -134,7 +134,7 @@ def make_language_switcher(stt, tts):
 async def start_backend_call(caller: str | None, channel: str) -> str:
     async with httpx.AsyncClient(timeout=10) as http:
         r = await http.post(f"{API_URL}/api/calls", json={
-            "form_id": FORM_ID, "caller": caller, "channel": channel, "greeting_language": GREETING_LANGUAGE,
+            **({"form_id": FORM_ID} if FORM_ID else {}), "caller": caller, "channel": channel, "greeting_language": GREETING_LANGUAGE,
         })
         r.raise_for_status()
         return r.json()["call_id"]

@@ -19,3 +19,16 @@ def test_stt_language_correction():
     assert pick_language("ur", "mr") == "mr"          # caller is known to speak Marathi
     assert pick_language("si", None) == "ta"
     assert pick_language(None, "hi") is None
+
+
+def test_choose_language_never_picks_urdu():
+    from stt import choose_language
+
+    # Real-world shape: Hindi speech scored highest as Urdu
+    probs = {"ur": 0.55, "hi": 0.35, "en": 0.05, "pa": 0.02}
+    assert choose_language(probs, None) == "hi"
+    # Hinglish leaning English, but caller is known to speak Hindi: keep Hindi
+    assert choose_language({"en": 0.6, "hi": 0.35}, "hi") == "hi"
+    # Caller clearly switched to Tamil: follow them even with a Hindi hint
+    assert choose_language({"ta": 0.9, "hi": 0.05}, "hi") == "ta"
+    assert choose_language({"fr": 1.0}, None) == "hi"
