@@ -1,0 +1,120 @@
+"""BackendBrain: a Pipecat processor that sits where an LLM service would.
+
+It takes each finished user turn from the context aggregator, sends the caller's
+words to the Bolo backend (which runs Claude + form tools), and streams the
+spoken reply on to TTS. Interruptions cancel the stream; the backend still
+finishes the turn on its side so the Claude history stays valid.
+"""
+
+from __future__ import annotations
+
+from typing import Awaitable, Callable
+
+import httpx
+from loguru import logger
+
+from pipecat.frames.frames import (
+    Frame,
+    InterruptionFrame,
+    LLMContextFrame,
+    LLMFullResponseEndFrame,
+    LLMFullResponseStartFrame,
+    LLMTextFrame,
+    TTSUpdateSettingsFrame,
+    UserTurnResponseCancelFrame,
+)
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+
+
+def last_user_text(messages: list) -> str | None:
+    for m in reversed(messages):
+        if m.get("role") != "user":
+            continue
+        content = m.get("content")
+        if isinstance(content, str):
+            return content.strip() or None
+        if isinstance(content, list):
+            text = " ".join(p.get("text", "") for p in content if isinstance(p, dict) and p.get("type") == "text")
+            return text.strip() or None
+    return None
+
+
+class BackendBrain(FrameProcessor):
+    def __init__(
+        self,
+        api_url: str,
+        call_id: str,
+        tts_settings_for: Callable[[str], object | None] | None = None,
+        on_call_over: Callable[[str], Awaitable[None]] | None = None,
+        http: httpx.AsyncClient | None = None,
+        **kwargs,
+    ) -> None:
+        super().__init__(**kwargs)
+        self._api = api_url.rstrip("/")
+        self._call_id = call_id
+        self._http = http or httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=5.0))
+        self._task = None
+        self._greeted = False
+        self._language: str | None = None
+        self._tts_settings_for = tts_settings_for
+        self._on_call_over = on_call_over
+
+    async def cleanup(self) -> None:
+        await super().cleanup()
+        await self._http.aclose()
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
+        await super().process_frame(frame, direction)
+        if isinstance(frame, LLMContextFrame):
+            text = last_user_text(frame.context.get_messages())
+            if text is None and self._greeted:
+                return  # empty turn (noise); stay quiet
+            await self._cancel()
+            self._task = self.create_task(self._respond(text))
+        elif isinstance(frame, (InterruptionFrame, UserTurnResponseCancelFrame)):
+            await self._cancel()
+            await self.push_frame(frame, direction)
+        else:
+            await self.push_frame(frame, direction)
+
+    async def _cancel(self) -> None:
+        if self._task:
+            await self.cancel_task(self._task)
+            self._task = None
+
+    async def _respond(self, text: str | None) -> None:
+        if text is None:
+            url, body = f"{self._api}/api/calls/{self._call_id}/greet", None
+            self._greeted = True
+        else:
+            url, body = f"{self._api}/api/calls/{self._call_id}/turn", {"text": text}
+            logger.info(f"caller: {text}")
+
+        await self.push_frame(LLMFullResponseStartFrame())
+        try:
+            async with self._http.stream("POST", url, json=body) as r:
+                r.raise_for_status()
+                async for chunk in r.aiter_text():
+                    if chunk:
+                        await self.push_frame(LLMTextFrame(chunk))
+        except httpx.HTTPError as exc:
+            logger.error(f"backend error: {exc}")
+            await self.push_frame(LLMTextFrame("Sorry, there is a problem on our side. Please try again."))
+        finally:
+            await self.push_frame(LLMFullResponseEndFrame())
+        await self._after_turn()
+
+    async def _after_turn(self) -> None:
+        try:
+            snap = (await self._http.get(f"{self._api}/api/calls/{self._call_id}")).json()
+        except httpx.HTTPError:
+            return
+        lang = snap.get("language")
+        if lang and lang != self._language and self._tts_settings_for:
+            settings = self._tts_settings_for(lang)
+            if settings is not None:
+                logger.info(f"switching TTS voice for language {lang}")
+                await self.push_frame(TTSUpdateSettingsFrame(delta=settings))
+            self._language = lang
+        if snap.get("status") in ("ended", "handoff") and self._on_call_over:
+            await self._on_call_over(snap["status"])

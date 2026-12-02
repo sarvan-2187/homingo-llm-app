@@ -1,0 +1,81 @@
+{
+  "form_id": "scholarship_v1",
+  "title": "State Post-Matric Scholarship Application",
+  "organisation": "Department of Social Welfare (demo)",
+  "intro": "This call fills the post-matric scholarship application for students from low-income families.",
+  "fields": [
+    {
+      "id": "full_name",
+      "label": "Student's full name",
+      "type": "text",
+      "required": true,
+      "help": "The student's name exactly as written on their Aadhaar card."
+    },
+    {
+      "id": "dob",
+      "label": "Date of birth",
+      "type": "date",
+      "required": true,
+      "help": "The student's date of birth. Day, month and year."
+    },
+    {
+      "id": "gender",
+      "label": "Gender",
+      "type": "choice",
+      "options": ["female", "male", "other"],
+      "required": true
+    },
+    {
+      "id": "phone",
+      "label": "Mobile number",
+      "type": "phone",
+      "required": true,
+      "help": "A 10-digit mobile number. The receipt SMS goes to this number."
+    },
+    {
+      "id": "aadhaar_last4",
+      "label": "Last 4 digits of Aadhaar",
+      "type": "digits",
+      "length": 4,
+      "required": true,
+      "help": "Only the last four digits of the student's 12-digit Aadhaar number. We never ask for the full number on a call."
+    },
+    {
+      "id": "category",
+      "label": "Social category",
+      "type": "choice",
+      "options": ["SC", "ST", "OBC", "EWS", "General"],
+      "required": true,
+      "help": "The category written on the student's caste or community certificate. EWS means economically weaker section."
+    },
+    {
+      "id": "annual_income",
+      "label": "Annual family income (rupees)",
+      "type": "number",
+      "min": 0,
+      "max": 10000000,
+      "required": true,
+      "help": "The total money everyone in the household earns in one year, in rupees. It is the amount on the income certificate from the tehsildar or revenue office."
+    },
+    {
+      "id": "institution",
+      "label": "College or school name",
+      "type": "text",
+      "required": true,
+      "help": "The name of the college, school or ITI where the student studies now."
+    },
+    {
+      "id": "course",
+      "label": "Course and year",
+      "type": "text",
+      "required": true,
+      "help": "For example: B.Com second year, Class 11, or ITI electrician first year."
+    },
+    {
+      "id": "district",
+      "label": "Home district",
+      "type": "text",
+      "required": true
+    }
+  ]
+}

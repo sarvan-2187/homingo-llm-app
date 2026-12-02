@@ -1,0 +1,29 @@
+[project]
+name = "bolo-voice"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.29.0",
+    "pipecat-ai[piper,runner,sarvam,silero,webrtc,websocket]>=1.17.0",
+    "python-dotenv>=1.2.4",
+]
+
+[project.optional-dependencies]
+mac = [
+    "pipecat-ai[mlx-whisper,whisper]>=1.17.0",
+]
+linux = [
+    "pipecat-ai[sip,whisper]>=1.17.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+pythonpath = ["."]

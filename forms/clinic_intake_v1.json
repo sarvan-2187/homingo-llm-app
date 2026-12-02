@@ -1,0 +1,17 @@
+{
+  "form_id": "clinic_intake_v1",
+  "title": "Clinic Patient Intake",
+  "organisation": "Community Health Clinic (demo)",
+  "intro": "This call registers a patient and books a visit at the community clinic.",
+  "fields": [
+    { "id": "full_name", "label": "Patient's full name", "type": "text", "required": true },
+    { "id": "dob", "label": "Date of birth", "type": "date", "required": true },
+    { "id": "phone", "label": "Mobile number", "type": "phone", "required": true,
+      "help": "A 10-digit mobile number for the appointment SMS." },
+    { "id": "symptoms", "label": "Main symptoms", "type": "text", "required": true,
+      "help": "What is wrong, in the patient's own words." },
+    { "id": "days_unwell", "label": "Days unwell", "type": "number", "min": 0, "max": 3650, "required": true },
+    { "id": "preferred_slot", "label": "Preferred visit time", "type": "choice",
+      "options": ["morning", "afternoon", "evening"], "required": true }
+  ]
+}

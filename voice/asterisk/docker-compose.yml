@@ -1,0 +1,13 @@
+# Asterisk PBX for Bolo. Linux only (host networking keeps SIP/RTP simple).
+#   docker compose up -d
+#   docker compose exec asterisk asterisk -rvvv     # console: "pjsip show contacts"
+services:
+  asterisk:
+    image: ${ASTERISK_IMAGE:-andrius/asterisk:22}
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ./config/pjsip.conf:/etc/asterisk/pjsip.conf:ro
+      - ./config/extensions.conf:/etc/asterisk/extensions.conf:ro
+      - ./config/rtp.conf:/etc/asterisk/rtp.conf:ro
+      - ./config/modules.conf:/etc/asterisk/modules.conf:ro
