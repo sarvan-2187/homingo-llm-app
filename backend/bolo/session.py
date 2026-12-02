@@ -62,6 +62,7 @@ class CallSession:
         self.pending_resume: dict[str, Any] | None = None
         self.draft = None  # FormDraft on form-builder calls
         self.pace: Literal["normal", "simple"] = "normal"
+        self.typed: dict[str, str] = {}  # field_id -> typed/failed/skipped (live fill of a real web form)
         self.web_checks: dict[str, Any] | None = None  # after-call web verification (Olostep)  # system notes for the agent's next turn (documents, officer, resume...)
         self.started_at = time.time()
         self.ended_at: float | None = None
@@ -273,6 +274,7 @@ class CallSession:
             "draft": self.draft.as_dict() if self.draft is not None else None,
             "pace": self.pace,
             "web_checks": self.web_checks,
+            "typed": self.typed,
             "started_at": self.started_at,
             "ended_at": self.ended_at,
             "fields": [

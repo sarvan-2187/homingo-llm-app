@@ -503,3 +503,26 @@ async def test_reference_not_repeated_when_model_spells_it(session):
     router = fake_router([[tool("submit_form")], [text("आपका रेफ़रेंस नंबर है बी-ओ-एल-ओ-दो-छह। धन्यवाद!")]])
     spoken = "".join([c async for c in Agent(session, router).respond("haan")])
     assert spoken == "आपका रेफ़रेंस नंबर है बी-ओ-एल-ओ-दो-छह। धन्यवाद!"
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("ravi dot kumar at gmail dot com", "ravi.kumar@gmail.com"),
+    ("Ravi.Kumar@Gmail.com", "ravi.kumar@gmail.com"),
+    ("ravi underscore k at yahoo dot co dot in", "ravi_k@yahoo.co.in"),
+    ("ravi dash k at outlook dot com", "ravi-k@outlook.com"),
+])
+def test_email_spoken_forms(raw, expected):
+    assert normalise(FormField(id="e", label="Email", type="email"), raw) == expected
+
+
+@pytest.mark.parametrize("raw", ["ravi kumar", "ravi@gmail", "at gmail dot com"])
+def test_email_invalid(raw):
+    with pytest.raises(ValidationError):
+        normalise(FormField(id="e", label="Email", type="email"), raw)
+
+
+def test_email_read_back_spells_the_name_part():
+    from bolo.readback import read_back
+
+    assert read_back("email", "ravi.kumar@gmail.com", "en") == "r a v i dot k u m a r at gmail dot com"
+    assert read_back("email", "a_1@iitm.ac.in", "hi") == "a underscore 1 at i i t m dot a c dot i n"

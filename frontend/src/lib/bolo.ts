@@ -60,7 +60,11 @@ export type Call = {
   alerts?: string[];
   web_checks?: Record<string, { status: string; title?: string; url?: string }> | null;
   org_sources?: string[];
+  typed?: Record<string, string>;
+  lookups?: Record<string, Lookup>;
 };
+
+export type Lookup = { status: "found" | "none" | "error"; spoken: string; official?: string; domain?: string };
 
 export type Draft = {
   title: string;
@@ -105,7 +109,9 @@ export type BoloEvent =
   | { type: "org_info"; call_id: string; question: string; sources: string[] }
   | { type: "knowledge"; call_id: string; form_id: string }
   | { type: "opening_alerts"; call_id: string; form_id: string; new: number; alerts: number }
-  | { type: "active_form"; call_id: string; form_id: string };
+  | { type: "active_form"; call_id: string; form_id: string }
+  | { type: "typed"; call_id: string; field_id: string | null; status: string; detail?: string | null }
+  | ({ type: "lookup"; call_id: string; field_id: string } & Lookup);
 
 export type Calls = Record<string, Call>;
 
@@ -201,6 +207,15 @@ export function applyEvent(calls: Calls, ev: BoloEvent): Calls {
       break;
     case "llm":
       next.llm = { provider: ev.provider, model: ev.model, failed: ev.failed };
+      break;
+    case "typed":
+      if (ev.field_id) next.typed = { ...(c.typed ?? {}), [ev.field_id]: ev.status };
+      break;
+    case "lookup":
+      next.lookups = {
+        ...(c.lookups ?? {}),
+        [ev.field_id]: { status: ev.status, spoken: ev.spoken, official: ev.official, domain: ev.domain },
+      };
       break;
   }
   return { ...calls, [ev.call_id]: next };

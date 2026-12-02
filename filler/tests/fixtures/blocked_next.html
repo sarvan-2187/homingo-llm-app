@@ -1,0 +1,9 @@
+<!doctype html><html><body>
+<div data-page="0">
+  <input id="p1-name" type="text">
+  <input id="p1-required" type="text" required>
+  <button type="button" onclick="if(document.getElementById('p1-required').value){go(1)}">Next</button>
+</div>
+<div data-page="1" hidden><input id="p2-city" type="text"><button type="button" onclick="go(0)">Back</button></div>
+<script>function go(n){document.querySelectorAll('[data-page]').forEach(d=>d.hidden=(d.dataset.page!=String(n)))}</script>
+</body></html>

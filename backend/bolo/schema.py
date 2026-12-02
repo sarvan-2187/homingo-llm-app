@@ -10,7 +10,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field as PField
 
-FieldType = Literal["text", "date", "phone", "number", "choice", "digits"]
+FieldType = Literal["text", "date", "phone", "number", "choice", "digits", "email"]
 
 FORMS_DIR = Path(__file__).resolve().parents[2] / "forms"
 
@@ -35,6 +35,7 @@ class FormField(BaseModel):
     when: Literal["past", "future", "any"] = "past"  # dates: birth dates are past, bookings future
     show_if: ShowIf | None = None
     verify_web: bool = False  # after the call, check this answer exists on the web (Olostep search)
+    lookup: str | None = None  # "organisation": Crustdata gives the official name before read-back
 
 
 class DocumentSpec(BaseModel):
@@ -62,6 +63,7 @@ class FormSchema(BaseModel):
     source_url: str | None = None            # page the form was built from (Olostep)
     knowledge_urls: list[str] = PField(default_factory=list)  # pages the agent learns facts from
     watch_url: str | None = None             # careers/openings page watched for new openings
+    target: dict | None = None               # real web form (Tally/Google) the filler types into, see formimport
     brand: Brand = PField(default_factory=Brand)
     fields: list[FormField] = PField(default_factory=list)
 
@@ -87,6 +89,26 @@ _NOT_A_NAME = re.compile(
     r"\d|\b(rupees?|rs|inr|lakhs?|thousand|hundred|crore|twenty|thirty|forty|fifty|hazaar|hazar|lakh)\b", re.I)
 
 
+_EMAIL_WORDS = [(r"\s+at\s+|\s+at the rate( of)?\s+", "@"), (r"\s*\bdot\b\s*", "."),
+                (r"\s*\bunderscore\b\s*", "_"), (r"\s*\b(dash|hyphen)\b\s*", "-")]
+_EMAIL_RE = re.compile(r"^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$")
+
+
+def _email(field: FormField, value: str) -> str:
+    """Spoken email -> address: "ravi dot kumar at gmail dot com" -> ravi.kumar@gmail.com."""
+    v = " " + value.lower().strip(" .") + " "
+    if "@" not in v:
+        for pat, rep in _EMAIL_WORDS:
+            v = re.sub(pat, rep, v)
+    else:
+        v = re.sub(r"\s*\bdot\b\s*", ".", v)
+    v = re.sub(r"\s+", "", v)
+    if not _EMAIL_RE.match(v):
+        raise ValidationError(f"'{value}' is not a full email address. Ask the caller to spell it, "
+                              "for example: ravi dot kumar at gmail dot com.")
+    return v
+
+
 _ACK = re.compile(r"(haan|haa|han|ha|ji|haan ji|ji haan|yes|yeah|yep|no|nope|nahi|nahin|ok|okay|theek hai|sahi|"
                   r"correct|right|please continue|continue|हाँ|हां|जी|हाँ जी|नहीं|ठीक है|सही)")
 
@@ -96,6 +118,9 @@ def normalise(field: FormField, raw: object) -> str:
     value = str(raw).strip()
     if not value:
         raise ValidationError(f"{field.label} is empty.")
+
+    if field.type == "email":
+        return _email(field, value)
 
     if field.type == "text":
         value = re.sub(r"\s+", " ", value)

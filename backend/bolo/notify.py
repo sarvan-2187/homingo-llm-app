@@ -81,6 +81,19 @@ class WhatsAppCloud:
         r.raise_for_status()
         return ((r.json() or {}).get("messages") or [{}])[0].get("id")
 
+    def send_document(self, to_e164: str, pdf: bytes, filename: str, caption: str) -> str | None:
+        """Upload the PDF, then send it as a document. Same 24-hour rule as text messages."""
+        base = f"https://graph.facebook.com/{self.version}/{self.phone_id}"
+        auth = {"Authorization": f"Bearer {self.token}"}
+        up = self.client.post(f"{base}/media", headers=auth, data={"messaging_product": "whatsapp"},
+                              files={"file": (filename, pdf, "application/pdf")})
+        up.raise_for_status()
+        msg = {"messaging_product": "whatsapp", "to": to_e164.lstrip("+"), "type": "document",
+               "document": {"id": up.json()["id"], "filename": filename, "caption": caption}}
+        r = self.client.post(f"{base}/messages", json=msg, headers=auth)
+        r.raise_for_status()
+        return ((r.json() or {}).get("messages") or [{}])[0].get("id")
+
 
 class Twilio:
     name = "twilio"

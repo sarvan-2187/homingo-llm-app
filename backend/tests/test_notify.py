@@ -114,3 +114,88 @@ def test_alert_never_raises(monkeypatch):
     assert len(res) == 2 and all(not r["sent"] for r in res)
     monkeypatch.delenv("ALERT_TO")
     assert notify.alert("submitted", "x", channels=[bad]) == []
+
+
+# ---------- receipts for feature phones, PDF on WhatsApp ----------
+from bolo.events import EventBus  # noqa: E402
+from bolo.outputs import receipt_text, send_receipt  # noqa: E402
+from bolo.schema import FormSchema, load_form  # noqa: E402
+from bolo.session import CallSession  # noqa: E402
+
+
+def submitted_session(lang, form=None, **answers):
+    s = CallSession(form or load_form("delivery_partner_v1"), bus=EventBus())
+    for k, v in answers.items():
+        s.set_field(k, v)
+    s.language, s.status, s.reference = lang, "submitted", "BOLO-261202-AB12"
+    return s
+
+
+def test_receipt_hinglish_is_latin_script():
+    text = receipt_text(submitted_session("hi-Latn"))
+    assert "BOLO-261202-AB12" in text and not any("ऀ" <= ch <= "ॿ" for ch in text)
+    assert "jama" in text.lower()
+
+
+def test_receipt_malayalam_and_short():
+    text = receipt_text(submitted_session("ml"))
+    assert any("ഀ" <= ch <= "ൿ" for ch in text) and "BOLO-261202-AB12" in text
+    long = FormSchema.model_validate({"form_id": "x_v1", "title": "A" * 120, "fields": [
+        {"id": "p", "label": "Mobile", "type": "phone"}]})
+    assert len(receipt_text(submitted_session("hi", long))) <= 140  # two Unicode SMS parts at most
+
+
+def test_receipt_goes_to_first_phone_question(monkeypatch):
+    form = FormSchema.model_validate({"form_id": "x_v1", "title": "Hack", "fields": [
+        {"id": "team_name", "label": "Team", "type": "text"},
+        {"id": "leader_mobile", "label": "Leader mobile", "type": "phone"}]})
+    s = submitted_session("en", form, leader_mobile="9876543210")
+    sent = {}
+    monkeypatch.setattr("bolo.notify.deliver", lambda to, body, ref, **k: sent.update(to=to) or {"sent": True})
+    send_receipt(s)
+    assert sent["to"] == "9876543210"
+
+
+def test_whatsapp_document_upload_and_send():
+    calls = []
+
+    def h(req):
+        calls.append((req.url.path, req.headers.get("content-type", "")[:19], req.content[:4000]))
+        if req.url.path.endswith("/media"):
+            return httpx.Response(200, json={"id": "MEDIA1"})
+        return httpx.Response(200, json={"messages": [{"id": "wamid.D"}]})
+
+    wa = WhatsAppCloud({"WHATSAPP_TOKEN": "t", "WHATSAPP_PHONE_NUMBER_ID": "123"},
+                       client=httpx.Client(transport=httpx.MockTransport(h)))
+    mid = wa.send_document("+919876543210", b"%PDF-1.4 test", "BOLO-1.pdf", "Your form")
+    assert mid == "wamid.D"
+    assert calls[0][0] == "/v21.0/123/media" and calls[0][1] == "multipart/form-data"
+    body = json.loads(calls[1][2])
+    assert body["type"] == "document" and body["document"] == {"id": "MEDIA1", "filename": "BOLO-1.pdf",
+                                                               "caption": "Your form"}
+    assert body["to"] == "919876543210"
+
+
+def test_send_receipt_attaches_pdf_on_whatsapp(monkeypatch):
+    s = submitted_session("hi", phone="9876543210")
+    docs = []
+
+    class FakeWA:
+        name = "whatsapp"
+
+        def configured(self):
+            return True
+
+        def send(self, to, body, ref):
+            return "w1"
+
+        def send_document(self, to, pdf, filename, caption):
+            docs.append((to, pdf[:4], filename))
+            return "d1"
+
+    monkeypatch.setattr("bolo.notify.channels_from_env", lambda env=None: [FakeWA()])
+    out = send_receipt(s)
+    assert out["sent"] and out["pdf"] == {"sent": True, "channel": "whatsapp", "id": "d1"}
+    assert docs == [("+919876543210", b"%PDF", "BOLO-261202-AB12.pdf")]
+    monkeypatch.setenv("RECEIPT_PDF", "0")
+    assert "pdf" not in send_receipt(s)

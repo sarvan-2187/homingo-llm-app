@@ -49,23 +49,49 @@ RECEIPT_TEMPLATES = {
     "ta": "Bolo: உங்கள் {title} படிவம் சமர்ப்பிக்கப்பட்டது. குறிப்பு எண்: {ref}",
     "te": "Bolo: మీ {title} ఫారం సమర్పించబడింది. రిఫరెన్స్ నంబర్: {ref}",
     "kn": "Bolo: ನಿಮ್ಮ {title} ಅರ್ಜಿ ಸಲ್ಲಿಕೆಯಾಗಿದೆ. ಉಲ್ಲೇಖ ಸಂಖ್ಯೆ: {ref}",
+    "ml": "Bolo: നിങ്ങളുടെ {title} ഫോം സമർപ്പിച്ചു. റഫറൻസ് നമ്പർ: {ref}",
     "en": "Bolo: Your {title} form was submitted. Reference: {ref}",
+    # Callers who spoke Hinglish / Tanglish get Latin script: readable on every feature phone.
+    "hi-Latn": "Bolo: Aapka {title} form jama ho gaya. Reference number: {ref}",
+    "ta-Latn": "Bolo: Ungal {title} form submit aagivittadhu. Reference number: {ref}",
 }
+TITLE_MAX = 40  # receipts must stay short: Unicode SMS parts are 70 characters
 
 
 def receipt_text(s: CallSession) -> str:
-    lang = (s.language or "en").split("-")[0]
-    tpl = RECEIPT_TEMPLATES.get(lang, RECEIPT_TEMPLATES["en"])
-    return tpl.format(title=s.form.title, ref=s.reference)
+    """Receipt in the caller's language and script, short enough for a feature phone SMS."""
+    code = s.language or "en"
+    tpl = RECEIPT_TEMPLATES.get(code) or RECEIPT_TEMPLATES.get(code.split("-")[0]) or RECEIPT_TEMPLATES["en"]
+    title = s.form.title if len(s.form.title) <= TITLE_MAX else s.form.title[: TITLE_MAX - 1].rstrip() + "…"
+    return tpl.format(title=title, ref=s.reference)
+
+
+def _receipt_phone(s: CallSession) -> str | None:
+    """The applicant's number: the "phone" question, else the first answered phone question, else caller ID."""
+    if "phone" in s.fields and s.fields["phone"].value:
+        return s.fields["phone"].value
+    for f in s.form.fields:
+        if f.type == "phone" and s.fields[f.id].value:
+            return s.fields[f.id].value
+    return s.caller
 
 
 def send_receipt(s: CallSession) -> dict:
     """Send the receipt through the first working channel (see notify.py). Never raises."""
-    from .notify import deliver
+    from . import notify
 
-    phone = s.fields["phone"].value if "phone" in s.fields else None
-    to = phone or s.caller
+    to = _receipt_phone(s)
     body = receipt_text(s)
     if not to:
         return {"sent": False, "channel": None, "reason": "no phone number", "body": body}
-    return deliver(to, body, s.reference)
+    out = notify.deliver(to, body, s.reference)
+    if os.getenv("RECEIPT_PDF", "1") != "0":  # the filled form as a PDF, on WhatsApp when it is set up
+        wa = next((c for c in notify.channels_from_env() if c.name == "whatsapp" and c.configured()
+                   and hasattr(c, "send_document")), None)
+        if wa:
+            try:
+                mid = wa.send_document(notify.e164(to), render_pdf(s), f"{s.reference}.pdf", body)
+                out["pdf"] = {"sent": True, "channel": "whatsapp", "id": mid}
+            except Exception as exc:  # noqa: BLE001 - the text receipt already went out
+                out["pdf"] = {"sent": False, "channel": "whatsapp", "error": str(exc)[:200]}
+    return out

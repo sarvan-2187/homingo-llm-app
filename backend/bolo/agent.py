@@ -130,6 +130,27 @@ class Agent:
             if self._calm_turns >= 2:
                 self.session.set_pace("normal")
 
+    async def _add_lookups(self, calls, results) -> None:
+        """Crustdata: official name for organisation answers, added to that set_field result."""
+        from . import crustdata
+
+        for tc, res in zip(calls, results):
+            content = res["content"]
+            ok = content.get("ok") if isinstance(content, dict) else '"ok": true' in str(content).lower()
+            if tc.name != "set_field" or not ok:
+                continue
+            try:
+                field = self.session.form.field(tc.args.get("field_id", ""))
+            except KeyError:
+                continue
+            if field.lookup != "organisation":
+                continue
+            note = await crustdata.suggest(self.session, field.id, str(tc.args.get("value", "")))
+            if note and isinstance(content, dict):
+                content["crustdata"] = note
+            elif note:
+                res["content"] = f"{content}\n{note}"
+
     def busy_line(self) -> str:
         lang = (self.session.language or self.greeting_lang).split("-")[0]
         return BUSY_LINES.get(lang, BUSY_LINES["en"])
@@ -181,10 +202,10 @@ class Agent:
             if final.tool_calls:
                 saved_this_turn |= any(tc.name == "set_field" for tc in final.tool_calls)
                 held = "".join(round_text) or held
-                self.history.append({"role": "tool", "results": [
-                    {"id": tc.id, "name": tc.name, "content": self.tool_runner(self.session, tc.name, tc.args)}
-                    for tc in final.tool_calls
-                ]})
+                results = [{"id": tc.id, "name": tc.name, "content": self.tool_runner(self.session, tc.name, tc.args)}
+                           for tc in final.tool_calls]
+                await self._add_lookups(final.tool_calls, results)
+                self.history.append({"role": "tool", "results": results})
                 continue
             piece = clean_speech(drop_foreign_sentences(" ".join(speech.feed("".join(round_text) or held).split())))
             # Guard: a read-back question when nothing is waiting for confirmation means the model

@@ -1,0 +1,42 @@
+# Configuration
+
+Copy `backend/.env.example` to `backend/.env` and `voice/.env.example` to `voice/.env`. Put real keys only in
+`.env` files; they are git-ignored. Restart the backend after changes.
+
+## Backend (`backend/.env`)
+
+| Setting | Purpose |
+|---|---|
+| `LLM_PROVIDERS` | AI providers in order, e.g. `gemini,groq`. Entries can be `provider:model`. |
+| `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY` | AI keys; several per provider, comma separated. |
+| `LLM_TRANSLATE_PROVIDERS` | Cheaper providers for the dashboard's English translation. |
+| `OLOSTEP_API_KEY` | Website reading: paste a link, website knowledge, openings watch, online checks. Several keys rotate. |
+| `CRUSTDATA_API_KEY` | Official college / company names. Several keys rotate. |
+| `SMS_PROVIDERS` | Receipt channels in order: `android,whatsapp,twilio,log`. |
+| `RECEIPT_MODE` | `first` stops at the first channel that works; `all` sends SMS and WhatsApp. |
+| `RECEIPT_PDF` | `1` (default) sends the filled form PDF on WhatsApp; `0` turns it off. |
+| `ANDROID_SMS_URL`, `ANDROID_SMS_USER`, `ANDROID_SMS_PASS` | SMS Gateway for Android, local server mode. Real SMS from your own SIM, reaches feature phones. |
+| `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID` | WhatsApp Cloud API (a free Meta test number works). |
+| `WHATSAPP_TEMPLATE`, `WHATSAPP_TEMPLATE_LANG` | Approved template for messages outside the 24-hour window. |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` | Twilio SMS. |
+| `ALERT_TO`, `ALERT_CHANNELS` | Staff numbers alerted on new applications, handoffs and ID mismatches. |
+| `BOLO_PUBLIC_URL` | Address phones use for ID-photo links (LAN IP or tunnel). |
+| `BOLO_LAN_DASHBOARD` | `1` opens staff pages and APIs to other devices. Private networks only. |
+| `BOLO_CORS` | Browser origins allowed to call the API (default: the local dashboard). |
+| `BOLO_WATCH_MINUTES` | Background openings check; off unless set, minimum 30. |
+| `BOLO_CALLBACK_TRUNK`, `BOLO_CALLBACK_MAP` | Missed-call callbacks through a paid trunk. |
+
+## Voice (`voice/.env`)
+
+| Setting | Purpose |
+|---|---|
+| `BOLO_API_URL` | Backend address (default `http://localhost:8000`). |
+| `STT_ENGINE` | `mlx` (Mac) or `whisper` (CUDA). `WHISPER_MODEL`, `WHISPER_DEVICE`, `WHISPER_COMPUTE` tune it. |
+| `TTS_ENGINE`, `PIPER_VOICES` | Piper voices per language (male voices). |
+| `SIP_DOMAIN`, `SIP_USER`, `SIP_PASS`, `SIP_TRANSPORT` | The bot's account on Asterisk. |
+| `BOLO_GREETING_LANGUAGE`, `BOLO_DEFAULT_LANG` | Greeting language when the dashboard does not set one. |
+
+## Filler and dashboard
+
+- `filler`: `BOLO_API_URL` if the backend is on another machine.
+- `frontend`: `NEXT_PUBLIC_BOLO_API_URL` when the dashboard is opened from another device.

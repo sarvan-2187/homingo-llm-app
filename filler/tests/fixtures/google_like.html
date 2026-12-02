@@ -1,0 +1,13 @@
+<!doctype html><html><body>
+<div role="listitem"><div role="heading">Full name</div><input type="text" aria-label="Your answer"></div>
+<div role="listitem"><div role="heading">Year of study</div>
+  <div role="radio" aria-label="1st" aria-checked="false" onclick="pick(this)">1st</div>
+  <div role="radio" aria-label="2nd" aria-checked="false" onclick="pick(this)">2nd</div></div>
+<div role="listitem"><div role="heading">Department</div>
+  <div role="listbox" onclick="document.getElementById('opts').hidden=false"><span id="dept-val">Choose</span></div>
+  <div id="opts" hidden><div role="option" onclick="document.getElementById('dept-val').textContent='CSE';this.parentNode.hidden=true">CSE</div>
+  <div role="option" onclick="document.getElementById('dept-val').textContent='ECE';this.parentNode.hidden=true">ECE</div></div></div>
+<div role="listitem"><div role="heading">Date of birth</div><input type="date"></div>
+<div role="button" aria-label="Submit" onclick="document.body.dataset.submitted='1'">Submit</div>
+<script>function pick(el){el.parentNode.querySelectorAll('[role=radio]').forEach(r=>r.setAttribute('aria-checked','false'));el.setAttribute('aria-checked','true')}</script>
+</body></html>

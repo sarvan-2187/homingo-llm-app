@@ -7,8 +7,9 @@ import logging
 import os
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from typing import AsyncIterator
+from typing import AsyncIterator, Literal
 
+import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -299,6 +300,14 @@ def olostep_status() -> dict:
     return olostep.get_client().status()
 
 
+@app.get("/api/crustdata")
+def crustdata_status() -> dict:
+    """Crustdata keys and usage (counts only)."""
+    from . import crustdata
+
+    return crustdata.get_client().status()
+
+
 class FromUrl(BaseModel):
     url: str
     organisation: str | None = None
@@ -310,8 +319,19 @@ async def form_from_url(body: FromUrl) -> dict:
     from .fromurl import form_from_url as build
     from .olostep import OlostepError
 
+    from . import formimport
+
     if not body.url.startswith(("http://", "https://")):
         raise HTTPException(422, "Enter a full web address starting with https://")
+    if formimport.form_kind(body.url):  # Tally / Google Forms: read the real form and type into it live
+        try:
+            out = await asyncio.to_thread(formimport.import_form, body.url, body.organisation)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(502, f"Could not open the form: {exc}") from exc
+        bus.publish(ALL, {"type": "active_form", "call_id": "", "form_id": out["form_id"]})
+        return out
     client = _olostep_or_400()
     try:
         out = await build(body.url, body.organisation, client, get_router())
@@ -321,6 +341,23 @@ async def form_from_url(body: FromUrl) -> dict:
         raise HTTPException(422, str(exc)) from exc
     bus.publish(ALL, {"type": "active_form", "call_id": "", "form_id": out["form_id"]})
     return out
+
+
+class TargetUpdate(BaseModel):
+    allow_submit: bool
+
+
+@app.put("/api/forms/{form_id}/target")
+def set_target(form_id: str, body: TargetUpdate) -> dict:
+    """Allow Bolo to press Submit on the real form. Only for forms the team owns."""
+    try:
+        f = load_form(form_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    if not f.target:
+        raise HTTPException(422, "This form was not imported from a real web form.")
+    _update_form_json(form_id, target={**f.target, "allow_submit": body.allow_submit})
+    return {"form_id": form_id, "allow_submit": body.allow_submit}
 
 
 class LearnRequest(BaseModel):
@@ -589,6 +626,26 @@ def end_call(call_id: str) -> dict:
     c.session.end()
     state.store.save(c.session)  # keep in memory so the PDF stays downloadable (MVP)
     return c.session.snapshot()
+
+
+class Typed(BaseModel):
+    status: Literal["typed", "failed", "skipped", "page", "submitted", "ready", "opened", "cleared"]
+    field_id: str | None = None
+    detail: str | None = None
+
+
+@app.post("/api/calls/{call_id}/typed")
+def typed(call_id: str, body: Typed) -> dict:
+    """The filler reports what it typed into the real web form (for backstage and the dashboard)."""
+    c = state.calls.get(call_id)
+    snap = None if c else state.store.load_snapshot(call_id)
+    if not c and not snap:
+        raise HTTPException(404, f"No call {call_id}")
+    if c and body.field_id:
+        c.session.typed[body.field_id] = body.status
+        state.store.save(c.session)
+    bus.publish(call_id, {"type": "typed", "call_id": call_id, **body.model_dump()})
+    return {"ok": True}
 
 
 class OfficerAction(BaseModel):

@@ -31,8 +31,26 @@ def read_back(field_type: str, value: str, lang: str | None) -> str | None:
     if field_type in ("phone", "digits"):
         words = DIGITS.get(l, DIGITS["en"])
         return " ".join(words[int(c)] for c in value if c.isdigit())
+    if field_type == "email":
+        return _spell_email(value)
     if field_type == "date":
         d = date.fromisoformat(value)
         month = MONTHS.get(l, MONTHS["en"])[d.month - 1]
         return f"{d.day} {month} {d.year}"
     return None
+
+
+_EMAIL_SAY = {".": "dot", "_": "underscore", "-": "dash", "+": "plus"}
+_WORD_DOMAINS = {"gmail", "yahoo", "outlook", "hotmail", "icloud", "rediffmail", "proton", "com", "org", "net"}
+
+
+def _spell_email(value: str) -> str:
+    """Name part letter by letter; well-known domain words said whole ("gmail dot com")."""
+    local, _, domain = value.partition("@")
+    spoken = [_EMAIL_SAY.get(c, c) for c in local]
+    parts = []
+    for i, label in enumerate(domain.split(".")):
+        if i:
+            parts.append("dot")
+        parts.append(label if label in _WORD_DOMAINS else " ".join(label))
+    return " ".join(spoken + ["at"] + parts)

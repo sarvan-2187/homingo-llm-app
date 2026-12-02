@@ -1,0 +1,20 @@
+<!doctype html><html><body>
+<div data-page="0">
+  <label id="label_in-team">Team Name</label><input id="in-team" type="text">
+  <label id="label_in-count">Number of Participants</label><input id="in-count" role="combobox" type="text">
+  <label>Email address</label><input id="in-lemail" type="email">
+  <label>Mobile number</label><input id="in-lphone" type="tel">
+  <div role="radiogroup" id="in-track">
+    <label><input type="radio" name="track" value="AI">AI</label>
+    <label><input type="radio" name="track" value="Web">Web</label>
+  </div>
+  <label><input type="checkbox" id="in-agree">I agree to the rules</label>
+  <button type="button" onclick="go(1)">Next</button>
+</div>
+<div data-page="1" hidden>
+  <label>Full Name</label><input id="in-m3name" type="text">
+  <button type="button" onclick="go(0)">Back</button>
+  <button type="button" onclick="document.body.dataset.submitted='1';document.body.insertAdjacentHTML('beforeend','<h1>Thank you!</h1>')">Submit</button>
+</div>
+<script>function go(n){document.querySelectorAll('[data-page]').forEach(d=>d.hidden=(d.dataset.page!=String(n)))}</script>
+</body></html>

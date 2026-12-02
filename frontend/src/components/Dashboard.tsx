@@ -36,6 +36,7 @@ import {
   Trash2,
   TriangleAlert,
   UserRound,
+  Keyboard,
 } from "lucide-react";
 import {
   API_URL,
@@ -338,6 +339,23 @@ function LiveCall({ call }: { call: Call }) {
                 }`}
               >
                 <Globe size={13} /> Checked online
+              </span>
+            ) : null}
+            {call.lookups && Object.values(call.lookups).some((l) => l.status === "found") ? (
+              <span
+                title={Object.entries(call.lookups)
+                  .filter(([, l]) => l.status === "found")
+                  .map(([k, l]) => `${k}: ${l.official}`)
+                  .join("\n")}
+                className="inline-flex items-center gap-1 rounded-full bg-violet-100 px-2.5 py-0.5 text-xs font-semibold text-violet-800"
+              >
+                <BadgeCheck size={13} /> Checked by Crustdata
+              </span>
+            ) : null}
+            {call.typed && Object.keys(call.typed).length ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2.5 py-0.5 text-xs font-semibold text-sky-800">
+                <Keyboard size={13} /> {Object.values(call.typed).filter((v) => v === "typed").length} typed into the
+                real form
               </span>
             ) : null}
             {call.alerts?.length ? (
@@ -1145,12 +1163,17 @@ function OlostepPanel() {
   const [watchUrl, setWatchUrl] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [target, setTarget] = useState<{ kind: string; allow_submit: boolean } | null>(null);
 
   const refresh = useCallback(() => {
     api<OlostepStatus>("/api/olostep").then(setStatus).catch(() => {});
     api<{ form_id: string }>("/api/active-form")
       .then((a) => {
         setActiveId(a.form_id);
+        if (!a.form_id.startsWith("__"))
+          api<{ target?: { kind: string; allow_submit: boolean } | null }>(`/api/forms/${a.form_id}`)
+            .then((f) => setTarget(f.target ?? null))
+            .catch(() => setTarget(null));
         if (!a.form_id.startsWith("__"))
           api<{ pages: number; passages: number }>(`/api/forms/${a.form_id}/knowledge`).then(setKbInfo);
       })
@@ -1189,11 +1212,17 @@ function OlostepPanel() {
         onSubmit={(e) => {
           e.preventDefault();
           run("Reading the page", async () => {
-            const r = await api<{ title: string; fields: string[] }>("/api/forms/from-url", {
-              method: "POST",
-              body: JSON.stringify({ url }),
-            });
+            const r = await api<{ title: string; fields: string[]; typing?: boolean; skipped?: string[] }>(
+              "/api/forms/from-url",
+              { method: "POST", body: JSON.stringify({ url }) },
+            );
             setUrl("");
+            if (r.typing)
+              return (
+                `Phone line ready: ${r.title} (${r.fields.length} questions). Answers will be typed into the real form` +
+                (r.skipped?.length ? `; left for the applicant: ${r.skipped.join(", ")}` : "") +
+                ". Submit is off."
+              );
             return `Phone line ready: ${r.title} (${r.fields.length} questions)`;
           });
         }}
@@ -1201,7 +1230,7 @@ function OlostepPanel() {
         <input
           value={url}
           onChange={(e) => setUrl(e.target.value)}
-          placeholder="Paste a careers / admission page"
+          placeholder="Paste a Tally / Google form or careers page"
           className="min-w-0 flex-1 rounded-md border border-stone-300 bg-white px-2 py-1 text-xs"
         />
         <button
@@ -1212,6 +1241,27 @@ function OlostepPanel() {
           <Link2 size={12} /> Create
         </button>
       </form>
+      {target ? (
+        <label className="mt-2 flex items-center gap-2 text-xs text-stone-600">
+          <input
+            type="checkbox"
+            checked={target.allow_submit}
+            onChange={(e) =>
+              run("Saving", async () => {
+                await api(`/api/forms/${activeId}/target`, {
+                  method: "PUT",
+                  body: JSON.stringify({ allow_submit: e.target.checked }),
+                });
+                return e.target.checked
+                  ? "Bolo will press Submit on this form at the end of a call."
+                  : "Submit is off: Bolo fills the form and stops.";
+              })
+            }
+          />
+          <Keyboard size={12} /> Live typing into the {target.kind === "google" ? "Google" : "Tally"} form. Let Bolo
+          press Submit (only forms you own)
+        </label>
+      ) : null}
       <div className="mt-1 text-[10px] text-stone-400">Only use pages your organisation owns or may use.</div>
       {activeId && !activeId.startsWith("__") && (
         <div className="mt-2 flex items-center justify-between gap-2">

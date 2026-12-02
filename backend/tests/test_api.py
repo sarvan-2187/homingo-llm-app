@@ -219,3 +219,22 @@ def test_pdf_for_past_call_after_restart(tmp_path, monkeypatch):
         r = c.get(f"/api/calls/{s.id}/pdf")
         assert r.status_code == 200 and r.content.startswith(b"%PDF")
         assert c.get("/api/calls/nope/pdf").status_code == 404
+
+
+def test_typed_event_recorded(client):
+    call_id = client.post("/api/calls", json={"form_id": "scholarship_v1"}).json()["call_id"]
+    with client.websocket_connect(f"/ws/calls/{call_id}") as ws:
+        r = client.post(f"/api/calls/{call_id}/typed", json={"field_id": "full_name", "status": "typed"})
+        assert r.status_code == 200
+        for _ in range(20):
+            ev = ws.receive_json()
+            if ev["type"] == "typed":
+                assert ev["field_id"] == "full_name" and ev["status"] == "typed"
+                break
+    snap = client.get(f"/api/calls/{call_id}").json()
+    assert snap["typed"] == {"full_name": "typed"}
+    assert client.post(f"/api/calls/{call_id}/typed", json={"status": "bogus"}).status_code == 422
+
+
+def test_typed_unknown_call_404(client):
+    assert client.post("/api/calls/nope/typed", json={"status": "typed"}).status_code == 404

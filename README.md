@@ -1,8 +1,12 @@
 # Bolo — any form becomes a phone call
 
-Homingo hackathon, track C2 (voice is the interface). A caller phones in, speaks in any language,
-and Bolo fills a form by talking: it asks each question, reads answers back, submits, and sends an SMS receipt.
-See [plan.md](plan.md) for the full plan.
+Homingo Hack Days, track C2 (voice is the interface). A caller phones in and speaks in their own
+language. Bolo asks each question, reads every answer back, fills the form (including real Tally and
+Google forms, typed live in the browser), submits, and sends a receipt by SMS and WhatsApp.
+
+- Landing page: `http://localhost:3000` · Dashboard: `/dashboard` · Backstage: `/backstage` · Docs: `/docs`
+- Docs in this repo: [Architecture](docs/ARCHITECTURE.md) · [Live demo runbook](docs/DEMO.md) ·
+  [Configuration](docs/CONFIGURATION.md) · [API](docs/API.md)
 
 ```
 phone ─ SIP trunk ─ Asterisk ─ SIP ─┐
@@ -11,7 +15,9 @@ browser ─ WebRTC ───────────────────┤
                                     │  HTTP stream
                          backend/ (FastAPI: LLM router + agent + form tools, SQLite, PDF, SMS)
                                     │  WebSocket events
-                         frontend/ (Next.js live dashboard)
+                         frontend/ (Next.js: landing, dashboard, backstage, docs)
+                                    │  WebSocket events
+                         filler/ (Playwright + Chrome: types confirmed answers into the real web form)
 ```
 
 ## Run it
@@ -33,7 +39,7 @@ and the failed provider is skipped for a cooldown.
 ```bash
 cd frontend
 cp .env.example .env.local
-npm install && npm run dev    # http://localhost:3000
+npm install && npm run dev    # http://localhost:3000 (landing), /dashboard, /backstage, /docs
 ```
 "+ Test call" lets you type as the caller, so you can demo without audio.
 
@@ -100,6 +106,39 @@ the dashboard's Olostep panel shows credits used.
 Only use pages the organisation owns or is allowed to use. No caller data is sent to Olostep except
 the `verify_web` values searched after the call.
 
+## Live form fill: phone + two laptops
+
+Bolo can fill a real Tally or Google Forms form while the caller talks.
+
+1. **Import the form.** On the dashboard, paste the form link into the Olostep box and press Create.
+   Bolo reads every question, option, page and show-if rule straight from the page, and the form
+   becomes the live phone line. Questions where you tick several options are listed as "left for the
+   applicant".
+2. **Allow Submit only on forms you own.** Tick "Let Bolo press Submit" for your own copy of a form.
+   It is off by default, so Bolo never submits someone else's form.
+3. **Laptop 1 (faces the judges): start the filler.**
+   ```bash
+   cd filler && uv sync && uv run python -m filler
+   ```
+   It opens Chrome. When a call starts on an imported form, the form opens full screen with a caption
+   bar on top, and each answer is typed in the moment the caller confirms it. Set `BOLO_API_URL` if the
+   backend runs on another machine.
+4. **Laptop 2: backstage.** Open `http://<laptop1-ip>:3000/backstage`. It shows each answer moving
+   through Heard, Understood, Checked (Crustdata), Read back and Typed into form. Start the backend on
+   Laptop 1 with `BOLO_LAN_DASHBOARD=1` and `BOLO_CORS=http://localhost:3000,http://<laptop1-ip>:3000`,
+   and the dashboard with `NEXT_PUBLIC_BOLO_API_URL=http://<laptop1-ip>:8000`. Use a private network
+   only: these settings show live call data to every device on it.
+5. **Call from a real phone, free.** Install Linphone or Zoiper on the phone, join the same Wi-Fi and
+   add a SIP account for the Asterisk box (user `6001`, the password in
+   `voice/asterisk/config/pjsip.conf`, domain = the Asterisk machine's IP). Dial `100` and Bolo
+   answers. No SIM card or paid number is needed. The browser call at `http://localhost:7860/client/`
+   is the backup.
+
+**Crustdata (sponsor).** Put `CRUSTDATA_API_KEY` in `backend/.env` (several keys, comma separated).
+For college or company questions, Bolo looks up the official name ("IIT Madras" becomes "Indian
+Institute of Technology Madras"), reads it back, and saves it only if the caller agrees. Only the
+organisation name is sent.
+
 ## Demo script (5 minutes)
 
 1. Dashboard: phone line form "SwiftDrop · Delivery Partner Application", greeting "Caller chooses". Judge mode on.
@@ -114,8 +153,9 @@ If phones are not on the laptop's Wi-Fi: `scripts/tunnel.sh` (needs `brew instal
 public link for the ID step. STT accuracy notes: `evals/stt_hints.md`.
 
 ## Layout
-- `backend/` — FastAPI API, Claude agent, form engine, PDF + SMS receipt
-- `voice/` — Pipecat voice pipeline, Asterisk config
-- `frontend/` — live dashboard
+- `backend/` — FastAPI API, LLM router and agent, form engine, form import, Olostep, Crustdata, PDF, receipts
+- `voice/` — Pipecat voice pipeline (Whisper, Piper), Asterisk config
+- `frontend/` — landing page, live dashboard, backstage, docs
+- `filler/` — types confirmed answers into real Tally / Google forms in Chrome
 - `forms/` — form schemas (JSON). Add a file here to add a new phone form.
-- `evals/`, `docs/` — test calls and pitch material (Day 3)
+- `evals/` — speech recognition measurements · `docs/` — architecture, demo runbook, configuration, API

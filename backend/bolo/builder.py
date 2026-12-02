@@ -15,7 +15,7 @@ from typing import Any
 
 from . import schema
 
-FIELD_TYPES = ("text", "date", "phone", "number", "choice", "digits")
+FIELD_TYPES = ("text", "date", "phone", "number", "choice", "digits", "email")
 
 
 @dataclass
