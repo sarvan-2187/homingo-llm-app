@@ -58,6 +58,11 @@ class _BoloWhisperMixin:
     """Shared run_stt: transcribe, check the language, retry once with a better one."""
 
     _hint: str | None = None
+    last_language: str | None = None  # language of the latest transcription, sent to the backend
+    _hints: str | None = None  # form vocabulary (brand, options) to steer recognition
+
+    def set_hints(self, text: str | None) -> None:
+        self._hints = (text or "").strip() or None
 
     def set_language_hint(self, lang: str | None) -> None:
         self._hint = (lang or "").split("-")[0] or None
@@ -89,6 +94,7 @@ class _BoloWhisperMixin:
             await self.stop_processing_metrics()
             text = text.strip()
             if text:
+                self.last_language = lang
                 logger.debug(f"Transcription [{lang}]: {text}")
                 yield TranscriptionFrame(text, self._user_id, time_now_iso8601(), lang)
         except Exception as e:  # noqa: BLE001
@@ -118,7 +124,9 @@ class BoloWhisperSTT(_BoloWhisperMixin, WhisperSTTService):
 
     def _transcribe_sync(self, audio, language):
         segments, info = self._model.transcribe(audio, language=language, beam_size=1,
-                                                vad_filter=False, condition_on_previous_text=False)
+                                                vad_filter=False, condition_on_previous_text=False,
+                                                initial_prompt=self._hints,
+                                                hotwords=self._hints if os.getenv("STT_HOTWORDS", "1") != "0" else None)
         text = " ".join(s.text for s in segments if _keep(s))
         return text, language or info.language
 
@@ -140,6 +148,6 @@ class BoloMLXWhisperSTT(_BoloWhisperMixin, WhisperSTTServiceMLX):
         import mlx_whisper
 
         r = mlx_whisper.transcribe(audio, path_or_hf_repo=str(self._settings.model), language=language,
-                                   condition_on_previous_text=False)
+                                   condition_on_previous_text=False, initial_prompt=self._hints)
         text = " ".join(s.get("text", "") for s in r.get("segments", []) if _keep(s))
         return text, language or r.get("language")

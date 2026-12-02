@@ -12,10 +12,11 @@ export type FieldView = {
   raw: string | null;
   confidence: number;
   confirmed: boolean;
+  visible?: boolean; // false = question does not apply (branching)
 };
 
 export type Line = {
-  role: "caller" | "agent";
+  role: "caller" | "agent" | "officer";
   text: string;
   lang: string | null;
   english: string | null;
@@ -25,6 +26,7 @@ export type Line = {
 export type Receipt = {
   sent: boolean;
   channel?: string | null;
+  channels?: string[];
   to?: string;
   body?: string;
   reason?: string;
@@ -38,7 +40,7 @@ export type Call = {
   caller: string | null;
   channel: string;
   language: string | null;
-  status: "active" | "submitted" | "handoff" | "ended";
+  status: "active" | "submitted" | "handoff" | "ended" | "resumed";
   reference: string | null;
   handoff_reason: string | null;
   started_at: number;
@@ -49,6 +51,31 @@ export type Call = {
   receipt?: Receipt | null;
   error?: string;
   llm?: { provider: string; model: string; failed: string | null };
+  doc_link?: DocLink | null;
+  doc_check?: DocCheck | null;
+  doc_uploaded?: boolean;
+  resumed_from?: string | null;
+  draft?: Draft | null;
+  pace?: "normal" | "simple";
+  alerts?: string[];
+  web_checks?: Record<string, { status: string; title?: string; url?: string }> | null;
+  org_sources?: string[];
+};
+
+export type Draft = {
+  title: string;
+  organisation: string;
+  category: string;
+  brand_color: string;
+  fields: { id: string; label: string; type: string; options?: string[]; help?: string }[];
+  published_form_id: string | null;
+};
+
+export type DocLink = { url: string; doc_type: string; expires_at: number };
+export type DocCheck = {
+  doc_type: string;
+  result: Record<string, "match" | "mismatch" | "unreadable">;
+  extracted: { name: string | null; dob: string | null; number_last4: string | null };
 };
 
 export type BoloEvent =
@@ -64,6 +91,20 @@ export type BoloEvent =
   | { type: "error"; call_id: string; error: string }
   | { type: "llm"; call_id: string; provider: string; model: string; failed: string | null }
   | { type: "deleted"; call_id: string }
+  | ({ type: "doc_link"; call_id: string } & DocLink)
+  | { type: "doc_uploaded"; call_id: string; doc_type: string }
+  | { type: "resumed"; call_id: string; from_call: string; fields: string[] }
+  | { type: "form_draft"; call_id: string; draft: Draft }
+  | { type: "form_built"; call_id: string; form_id: string; title: string }
+  | ({ type: "doc_check"; call_id: string } & DocCheck)
+  | { type: "public_url"; call_id: string; url: string }
+  | { type: "missed_call"; call_id: string; number: string; scheduled?: boolean; reason?: string }
+  | { type: "pace"; call_id: string; pace: "normal" | "simple" }
+  | { type: "alert"; call_id: string; kind: string; sent: boolean }
+  | { type: "web_checks"; call_id: string; checks: Record<string, { status: string; title?: string; url?: string }> }
+  | { type: "org_info"; call_id: string; question: string; sources: string[] }
+  | { type: "knowledge"; call_id: string; form_id: string }
+  | { type: "opening_alerts"; call_id: string; form_id: string; new: number; alerts: number }
   | { type: "active_form"; call_id: string; form_id: string };
 
 export type Calls = Record<string, Call>;
@@ -77,7 +118,7 @@ export function applyEvent(calls: Calls, ev: BoloEvent): Calls {
     delete rest[ev.call_id];
     return rest;
   }
-  if (ev.type === "active_form") return calls;
+  if (["active_form", "public_url", "missed_call", "knowledge", "opening_alerts"].includes(ev.type)) return calls;
   const c = calls[ev.call_id];
   if (!c) return calls; // unknown call: caller should fetch its snapshot
   const next: Call = { ...c };
@@ -110,7 +151,8 @@ export function applyEvent(calls: Calls, ev: BoloEvent): Calls {
       break;
     case "receipt":
       next.receipt = {
-        sent: ev.sent, channel: ev.channel, to: ev.to, body: ev.body, reason: ev.reason, attempts: ev.attempts,
+        sent: ev.sent, channel: ev.channel, channels: ev.channels, to: ev.to, body: ev.body, reason: ev.reason,
+        attempts: ev.attempts,
       };
       break;
     case "handoff":
@@ -123,6 +165,39 @@ export function applyEvent(calls: Calls, ev: BoloEvent): Calls {
       break;
     case "error":
       next.error = ev.error;
+      break;
+    case "doc_link":
+      next.doc_link = { url: ev.url, doc_type: ev.doc_type, expires_at: ev.expires_at };
+      next.doc_check = null;
+      next.doc_uploaded = false;
+      break;
+    case "web_checks":
+      next.web_checks = ev.checks;
+      break;
+    case "org_info":
+      next.org_sources = [...(c.org_sources ?? []), ...ev.sources];
+      break;
+    case "alert":
+      next.alerts = [...(c.alerts ?? []), ev.kind];
+      break;
+    case "pace":
+      next.pace = ev.pace;
+      break;
+    case "form_draft":
+      next.draft = ev.draft;
+      break;
+    case "form_built":
+      next.draft = next.draft ? { ...next.draft, published_form_id: ev.form_id } : next.draft;
+      next.status = "submitted";
+      break;
+    case "resumed":
+      next.resumed_from = ev.from_call;
+      break;
+    case "doc_uploaded":
+      next.doc_uploaded = true;
+      break;
+    case "doc_check":
+      next.doc_check = { doc_type: ev.doc_type, result: ev.result, extracted: ev.extracted };
       break;
     case "llm":
       next.llm = { provider: ev.provider, model: ev.model, failed: ev.failed };
@@ -162,5 +237,7 @@ export const LANG_NAMES: Record<string, string> = {
   mr: "Marathi", gu: "Gujarati", pa: "Punjabi", or: "Odia", ur: "Urdu", en: "English",
 };
 
+const MIXED: Record<string, string> = { "hi-Latn": "Hinglish", "ta-Latn": "Tanglish", "te-Latn": "Tenglish", "kn-Latn": "Kanglish" };
+
 export const langName = (code: string | null) =>
-  code ? (LANG_NAMES[code.split("-")[0]] ?? code) : "Detecting…";
+  code ? (MIXED[code] ?? LANG_NAMES[code.split("-")[0]] ?? code) : "Detecting…";

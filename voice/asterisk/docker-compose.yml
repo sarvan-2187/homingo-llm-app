@@ -11,3 +11,4 @@ services:
       - ./config/extensions.conf:/etc/asterisk/extensions.conf:ro
       - ./config/rtp.conf:/etc/asterisk/rtp.conf:ro
       - ./config/modules.conf:/etc/asterisk/modules.conf:ro
+      - ./spool:/var/spool/asterisk/outgoing   # Bolo drops callback call files here

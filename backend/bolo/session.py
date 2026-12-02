@@ -10,7 +10,7 @@ from typing import Any, Literal
 from .events import EventBus, bus as default_bus
 from .schema import FormSchema, ValidationError, normalise
 
-Status = Literal["active", "submitted", "handoff", "ended"]
+Status = Literal["active", "submitted", "handoff", "ended", "resumed"]
 
 
 @dataclass
@@ -26,7 +26,7 @@ class FieldState:
 
 @dataclass
 class TranscriptLine:
-    role: Literal["caller", "agent"]
+    role: Literal["caller", "agent", "officer"]
     text: str
     lang: str | None = None
     english: str | None = None
@@ -52,6 +52,17 @@ class CallSession:
         self.handoff_reason: str | None = None
         self.llm: dict[str, Any] | None = None  # provider answering now, for the dashboard
         self.receipt: dict[str, Any] | None = None  # how the receipt was delivered
+        self.doc_link: dict[str, Any] | None = None   # pending ID photo request
+        self.doc_check: dict[str, Any] | None = None  # result of the ID check (no image)
+        self._notes: list[str] = []
+        self.resumed_from: str | None = None
+        # Set by the API layer: look up an unfinished earlier call, and mark one as resumed.
+        self.resume_lookup = None   # Callable[[str], dict | None]
+        self.on_resumed = None      # Callable[[str], None]
+        self.pending_resume: dict[str, Any] | None = None
+        self.draft = None  # FormDraft on form-builder calls
+        self.pace: Literal["normal", "simple"] = "normal"
+        self.web_checks: dict[str, Any] | None = None  # after-call web verification (Olostep)  # system notes for the agent's next turn (documents, officer, resume...)
         self.started_at = time.time()
         self.ended_at: float | None = None
         self.fields: dict[str, FieldState] = {f.id: FieldState() for f in form.fields}
@@ -64,8 +75,24 @@ class CallSession:
 
     _emit = emit
 
+    def set_pace(self, pace: Literal["normal", "simple"]) -> None:
+        if pace != self.pace:
+            self.pace = pace
+            self._emit("pace", pace=pace)
+
+    # ---------- notes for the agent ----------
+    def add_note(self, text: str) -> None:
+        self._notes.append(text)
+
+    def drop_notes(self, prefix: str) -> None:
+        self._notes = [n for n in self._notes if not n.startswith(prefix)]
+
+    def take_notes(self) -> list[str]:
+        notes, self._notes = self._notes, []
+        return notes
+
     # ---------- transcript ----------
-    def add_line(self, role: Literal["caller", "agent"], text: str, lang: str | None = None) -> TranscriptLine:
+    def add_line(self, role: Literal["caller", "agent", "officer"], text: str, lang: str | None = None) -> TranscriptLine:
         line = TranscriptLine(role=role, text=text, lang=lang)
         self.transcript.append(line)
         self._emit("transcript", index=len(self.transcript) - 1, line=line.as_dict())
@@ -76,6 +103,8 @@ class CallSession:
         self._emit("translation", index=index, english=english)
 
     def set_language(self, lang: str) -> None:
+        if self.language and "-" in self.language and lang == self.language.split("-")[0]:
+            return  # keep the finer label (hi-Latn = Hinglish) when the model just says "hi"
         if lang != self.language:
             self.language = lang
             self._emit("language", language=lang)
@@ -85,15 +114,31 @@ class CallSession:
         if self.status != "active":
             raise ValidationError(f"Call is {self.status}; the form can no longer change.")
 
+    def is_visible(self, field_id: str) -> bool:
+        cond = self.form.field(field_id).show_if
+        if cond is None:
+            return True
+        value = self.fields[cond.field].value
+        return value is not None and value.lower() in {v.lower() for v in cond.in_}
+
+    def _clear_hidden(self) -> None:
+        for f in self.form.fields:
+            if f.show_if and self.fields[f.id].value is not None and not self.is_visible(f.id):
+                self.fields[f.id] = FieldState()
+                self._emit("field", field_id=f.id, state=self.fields[f.id].as_dict())
+
     def set_field(self, field_id: str, value: object, confidence: float = 1.0) -> FieldState:
         self._require_active()
         f = self.form.field(field_id)
+        if not self.is_visible(field_id):
+            raise ValidationError(f"{field_id} does not apply to this caller (it depends on {f.show_if.field}).")
         state = self.fields[field_id]
         state.value = normalise(f, value)
         state.raw = str(value)
         state.confidence = max(0.0, min(1.0, float(confidence)))
         state.confirmed = False
         self._emit("field", field_id=field_id, state=state.as_dict())
+        self._clear_hidden()
         return state
 
     def confirm_field(self, field_id: str) -> FieldState:
@@ -106,17 +151,40 @@ class CallSession:
         self._emit("field", field_id=field_id, state=state.as_dict())
         return state
 
+    def unconfirm_field(self, field_id: str) -> None:
+        """Officer asks for a re-check: keep the value, require a fresh confirmation."""
+        self._require_active()
+        self.form.field(field_id)
+        self.fields[field_id].confirmed = False
+        self._emit("field", field_id=field_id, state=self.fields[field_id].as_dict())
+
     def clear_field(self, field_id: str) -> None:
         self._require_active()
         self.form.field(field_id)
         self.fields[field_id] = FieldState()
         self._emit("field", field_id=field_id, state=self.fields[field_id].as_dict())
 
+    def import_confirmed(self, snapshot: dict[str, Any]) -> list[str]:
+        """Copy confirmed answers from an earlier call's snapshot. Unconfirmed values are never carried."""
+        copied = []
+        for f in snapshot.get("fields", []):
+            if f.get("confirmed") and f.get("value") is not None and f["id"] in self.fields \
+                    and self.fields[f["id"]].value is None:
+                st = self.fields[f["id"]]
+                st.value, st.raw, st.confidence, st.confirmed = f["value"], f.get("raw"), f.get("confidence", 1.0), True
+                copied.append(f["id"])
+                self._emit("field", field_id=f["id"], state=st.as_dict())
+        self.resumed_from = snapshot["id"]
+        self._emit("resumed", from_call=snapshot["id"], fields=copied)
+        return copied
+
     def missing(self) -> list[str]:
-        return [f.id for f in self.form.fields if f.required and self.fields[f.id].value is None]
+        return [f.id for f in self.form.fields
+                if f.required and self.fields[f.id].value is None and self.is_visible(f.id)]
 
     def unconfirmed(self) -> list[str]:
-        return [fid for fid, s in self.fields.items() if s.value is not None and not s.confirmed]
+        return [fid for fid, s in self.fields.items()
+                if s.value is not None and not s.confirmed and self.is_visible(fid)]
 
     def next_field(self) -> str | None:
         m = self.missing()
@@ -167,13 +235,21 @@ class CallSession:
         lines = []
         for f in self.form.fields:
             st = self.fields[f.id]
-            if st.value is None:
+            if not self.is_visible(f.id):
+                status = "not applicable, do not ask"
+            elif st.value is None:
                 status = "empty"
             elif st.confirmed:
                 status = f"{st.value} (confirmed)"
             else:
                 status = f"{st.value} (saved, NOT confirmed yet: read it back and ask)"
             lines.append(f"- {f.id}: {status}")
+        if self.doc_check:
+            res = ", ".join(f"{k} {v}" for k, v in self.doc_check.get("result", {}).items())
+            lines.append(f"ID photo: checked ({res}).")
+        elif self.doc_link:
+            lines.append("ID photo: link sent, photo NOT received yet. If the caller says done, tell them it has "
+                         "not arrived; they can try again or say skip.")
         nxt = self.next_field()
         lines.append(f"Next to ask: {nxt}" if nxt else "All fields filled.")
         return "\n".join(lines)
@@ -191,10 +267,17 @@ class CallSession:
             "handoff_reason": self.handoff_reason,
             "llm": self.llm,
             "receipt": self.receipt,
+            "doc_link": self.doc_link,
+            "doc_check": self.doc_check,
+            "resumed_from": self.resumed_from,
+            "draft": self.draft.as_dict() if self.draft is not None else None,
+            "pace": self.pace,
+            "web_checks": self.web_checks,
             "started_at": self.started_at,
             "ended_at": self.ended_at,
             "fields": [
-                {"id": f.id, "label": f.label, "type": f.type, "required": f.required, **self.fields[f.id].as_dict()}
+                {"id": f.id, "label": f.label, "type": f.type, "required": f.required,
+                 "visible": self.is_visible(f.id), **self.fields[f.id].as_dict()}
                 for f in self.form.fields
             ],
             "flagged": self.flagged(),

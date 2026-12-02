@@ -32,3 +32,38 @@ def test_choose_language_never_picks_urdu():
     # Caller clearly switched to Tamil: follow them even with a Hindi hint
     assert choose_language({"ta": 0.9, "hi": 0.05}, "hi") == "ta"
     assert choose_language({"fr": 1.0}, None) == "hi"
+
+
+def test_voice_map_has_no_known_female():
+    from bot import PIPER_VOICES
+    from tts import ScriptAwarePiperTTS
+
+    assert "lessac" not in str(PIPER_VOICES)
+    assert ScriptAwarePiperTTS.parse_voice("kn_IN-google-medium#knm_02894") == ("kn_IN-google-medium", "knm_02894")
+    assert ScriptAwarePiperTTS.parse_voice("hi_IN-pratham-medium") == ("hi_IN-pratham-medium", None)
+
+
+def test_set_hints_passes_initial_prompt(monkeypatch):
+    import sys
+    import types
+
+    import numpy as np
+
+    from stt import BoloMLXWhisperSTT
+
+    seen = {}
+    fake = types.SimpleNamespace(transcribe=lambda audio, **kw: seen.update(kw) or {"segments": [], "language": "hi"})
+    monkeypatch.setitem(sys.modules, "mlx_whisper", fake)
+    stt = BoloMLXWhisperSTT(settings=BoloMLXWhisperSTT.Settings(model="m", language=None))
+    stt.set_hints("SwiftDrop scooter motorcycle")
+    stt._transcribe_sync(np.zeros(1600, dtype=np.float32), "hi")
+    assert seen["initial_prompt"] == "SwiftDrop scooter motorcycle"
+
+
+def test_hints_can_be_switched_off(monkeypatch):
+    import bot
+
+    monkeypatch.setenv("BOLO_STT_HINTS", "0")
+    assert bot.hints_enabled() is False
+    monkeypatch.setenv("BOLO_STT_HINTS", "1")
+    assert bot.hints_enabled() is True

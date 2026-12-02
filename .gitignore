@@ -9,3 +9,9 @@ node_modules/
 .DS_Store
 plan.md
 forms/.active
+docs/superpowers/
+.superpowers/
+voice/asterisk/spool/
+voice/asterisk/spool-staging/
+forms/.language
+forms/kb/

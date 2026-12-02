@@ -16,6 +16,21 @@ from .session import CallSession
 log = logging.getLogger("bolo.outputs")
 
 
+def render_snapshot_pdf(snap: dict) -> bytes:
+    """Filled form from a saved call record (calls from before a server restart)."""
+    from .pdfdesign import render_form_pdf
+    from .schema import load_form
+
+    flagged = set(snap.get("flagged") or [])
+    values = {f["id"]: {"value": f["value"], "confirmed": f.get("confirmed", False), "flagged": f["id"] in flagged}
+              for f in snap["fields"] if f.get("value") is not None}
+    return render_form_pdf(load_form(snap["form_id"]), values, reference=snap.get("reference"), call_id=snap["id"],
+                           language=snap.get("language"), when=snap.get("started_at"),
+                           phone_line=os.getenv("BOLO_PHONE") or None,
+                           hidden={f["id"] for f in snap["fields"] if f.get("visible") is False},
+                           doc_check=snap.get("doc_check"), web_checks=snap.get("web_checks"))
+
+
 def render_pdf(s: CallSession) -> bytes:
     """Filled copy of the branded application form."""
     from .pdfdesign import render_form_pdf
@@ -24,7 +39,9 @@ def render_pdf(s: CallSession) -> bytes:
     values = {fid: {"value": st.value, "confirmed": st.confirmed, "flagged": fid in flagged}
               for fid, st in s.fields.items() if st.value is not None}
     return render_form_pdf(s.form, values, reference=s.reference, call_id=s.id, language=s.language,
-                           when=s.started_at, phone_line=os.getenv("BOLO_PHONE") or None)
+                           when=s.started_at, phone_line=os.getenv("BOLO_PHONE") or None,
+                           hidden={f.id for f in s.form.fields if not s.is_visible(f.id)},
+                           doc_check=s.doc_check, web_checks=s.web_checks)
 
 
 RECEIPT_TEMPLATES = {

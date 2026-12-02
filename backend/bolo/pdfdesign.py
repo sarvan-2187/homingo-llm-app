@@ -146,10 +146,13 @@ def _hex(color: HexColor) -> str:
 
 def render_form_pdf(form: FormSchema, values: dict[str, Any] | None = None, *,
                     reference: str | None = None, call_id: str | None = None, language: str | None = None,
-                    when: float | None = None, phone_line: str | None = None) -> bytes:
+                    when: float | None = None, phone_line: str | None = None,
+                    hidden: set[str] | None = None, doc_check: dict | None = None,
+                    web_checks: dict | None = None,
+                    compress: bool = True) -> bytes:
     """values: {field_id: {"value", "confirmed", "flagged"}}; None renders a blank template."""
     buf = io.BytesIO()
-    c = canvas.Canvas(buf, pagesize=A4)
+    c = canvas.Canvas(buf, pagesize=A4, pageCompression=1 if compress else 0)
     c.setTitle(f"{form.brand.name} - {form.title}")
     brand = HexColor(form.brand.color)
     filled = values is not None
@@ -241,7 +244,16 @@ def render_form_pdf(form: FormSchema, values: dict[str, Any] | None = None, *,
         bottoms = []
         for col, f in enumerate(row):
             v = (values or {}).get(f.id) or {}
-            bottoms.append(_draw_field(c, f, M + col * (COL_W + COL_GAP), y, COL_W, brand,
+            fx = M + col * (COL_W + COL_GAP)
+            if hidden and f.id in hidden:
+                c.setFillColor(MUTED)
+                c.setFont("Helvetica-Bold", 7.5)
+                c.drawString(fx, y - 4 * mm, f"{i + col + 1:02d}  {f.label.upper()}"[:60])
+                c.setFont("Helvetica-Oblique", 9)
+                c.drawString(fx, y - 10 * mm, "Not applicable")
+                bottoms.append(y - 13 * mm)
+                continue
+            bottoms.append(_draw_field(c, f, fx, y, COL_W, brand,
                                        v.get("value"), bool(v.get("confirmed")), bool(v.get("flagged")), i + col + 1))
         y = min(bottoms) - 2 * mm
         i += 2
@@ -267,6 +279,21 @@ def render_form_pdf(form: FormSchema, values: dict[str, Any] | None = None, *,
         c.setFillColor(OK)
         c.setFont("Helvetica-Bold", 9)
         c.drawRightString(W - M - 4 * mm, y - 11 * mm, "VOICE-CONFIRMED")
+        if doc_check:
+            res = doc_check.get("result", {})
+            summary = ", ".join(f"{k.replace('_', ' ')}: {v}" for k, v in res.items())
+            last4 = (doc_check.get("extracted") or {}).get("number_last4")
+            line = (f"Document checked ({doc_check.get('doc_type', 'ID').replace('_', ' ')}"
+                    f"{', no. ending ' + last4 if last4 else ''}): {summary}")
+            c.setFillColor(WARN if "mismatch" in res.values() else MUTED)
+            c.setFont("Helvetica", 8)
+            c.drawString(M + 4 * mm, y - 16 * mm, line[:110])
+        if web_checks:
+            summary = ", ".join(f"{k.replace('_', ' ')}: {v.get('status', '').replace('_', ' ')}"
+                                for k, v in web_checks.items())
+            c.setFillColor(MUTED)
+            c.setFont("Helvetica", 8)
+            c.drawString(M + 4 * mm, y - (19 if doc_check else 16) * mm, f"Checked online: {summary}"[:110])
     else:
         c.setStrokeColor(MUTED)
         c.line(W - M - 60 * mm, y - 14 * mm, W - M - 4 * mm, y - 14 * mm)

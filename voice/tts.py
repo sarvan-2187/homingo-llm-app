@@ -64,7 +64,7 @@ class ScriptAwarePiperTTS(PiperTTSService):
     def __init__(self, *, voices: dict[str, str], default_language: str = "en",
                  use_cuda: bool = False, **kwargs) -> None:
         self._voices_by_lang = voices
-        default_voice = voices.get(default_language) or voices["en"]
+        default_voice = self.parse_voice(voices.get(default_language) or voices["en"])[0]
         super().__init__(use_cuda=use_cuda, settings=PiperTTSService.Settings(voice=default_voice), **kwargs)
         self._use_cuda = use_cuda
         _VOICE_CACHE.setdefault((default_voice, use_cuda), self._voice)
@@ -72,6 +72,12 @@ class ScriptAwarePiperTTS(PiperTTSService):
 
     def set_language_hint(self, lang: str | None) -> None:
         self._hint = (lang or "").split("-")[0] or None
+
+    @staticmethod
+    def parse_voice(spec: str) -> tuple[str, str | None]:
+        """'kn_IN-google-medium#knm_02894' -> (voice, speaker name); plain names have no speaker."""
+        voice, _, speaker = spec.partition("#")
+        return voice, speaker or None
 
     def voice_for(self, text: str) -> str:
         lang = script_language(text)
@@ -95,10 +101,13 @@ class ScriptAwarePiperTTS(PiperTTSService):
         """Load voices before the call so the first switch has no delay."""
         for lang in langs:
             if lang in self._voices_by_lang:
-                await asyncio.to_thread(self._load, self._voices_by_lang[lang])
+                await asyncio.to_thread(self._load, self.parse_voice(self._voices_by_lang[lang])[0])
 
     async def run_tts(self, text: str, context_id: str) -> AsyncGenerator[Frame, None]:
-        voice = self.voice_for(text)
+        voice, speaker = self.parse_voice(self.voice_for(text))
         self._voice = await asyncio.to_thread(self._load, voice)
+        # Multi-speaker voices: pick the speaker by name (male speakers only, see bot.PIPER_VOICES).
+        speaker_map = getattr(self._voice.config, "speaker_id_map", None) or {}
+        self._settings.speaker_id = speaker_map.get(speaker) if speaker else None
         async for frame in super().run_tts(text, context_id):
             yield frame

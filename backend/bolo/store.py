@@ -9,7 +9,16 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .lang import guess_language
 from .session import CallSession
+
+
+def _backfill_language(snap: dict[str, Any]) -> dict[str, Any]:
+    """Calls saved before language detection existed: work it out from what the caller said."""
+    if not snap.get("language"):
+        said = " ".join(t["text"] for t in snap.get("transcript", []) if t.get("role") == "caller")
+        snap["language"] = guess_language(said) if said else None
+    return snap
 
 DB_PATH = Path(os.getenv("BOLO_DB", Path(__file__).resolve().parents[1] / "bolo.db"))
 
@@ -69,6 +78,33 @@ class Store:
                 s.ended_at = time.time()
             self.save(s)
 
+    def find_resumable(self, phone: str, form_id: str, max_age_s: float = 86400,
+                       exclude_id: str | None = None) -> dict[str, Any] | None:
+        """Newest unfinished call on the same form for this phone number, with confirmed answers."""
+        digits = "".join(ch for ch in phone if ch.isdigit())[-10:]
+        rows = self.db.execute(
+            "SELECT snapshot FROM calls WHERE form_id=? AND status='ended' AND started_at>? ORDER BY started_at DESC",
+            (form_id, time.time() - max_age_s)).fetchall()
+        for r in rows:
+            snap = json.loads(r["snapshot"])
+            if snap["id"] == exclude_id:
+                continue
+            fields = {f["id"]: f for f in snap["fields"]}
+            numbers = {(fields.get("phone") or {}).get("value") or "", snap.get("caller") or ""}
+            if any(digits and n.endswith(digits) for n in numbers) and any(f["confirmed"] for f in snap["fields"]):
+                return snap
+        return None
+
+    def mark_resumed(self, call_id: str, by: str) -> None:
+        row = self.db.execute("SELECT snapshot FROM calls WHERE id=?", (call_id,)).fetchone()
+        if not row:
+            return
+        snap = json.loads(row["snapshot"])
+        snap["status"], snap["resumed_by"] = "resumed", by
+        self.db.execute("UPDATE calls SET status='resumed', snapshot=? WHERE id=?",
+                        (json.dumps(snap, ensure_ascii=False), call_id))
+        self.db.commit()
+
     def delete(self, call_id: str) -> bool:
         self.live.pop(call_id, None)
         cur = self.db.execute("DELETE FROM calls WHERE id=?", (call_id,))
@@ -83,11 +119,11 @@ class Store:
             snap = json.loads(r["snapshot"])
             if snap["id"] in live_ids:
                 snap = self.live[snap["id"]].snapshot()
-            out.append(snap)
+            out.append(_backfill_language(snap))
         return out
 
     def load_snapshot(self, call_id: str) -> dict[str, Any] | None:
         if call_id in self.live:
             return self.live[call_id].snapshot()
         row = self.db.execute("SELECT snapshot FROM calls WHERE id=?", (call_id,)).fetchone()
-        return json.loads(row["snapshot"]) if row else None
+        return _backfill_language(json.loads(row["snapshot"])) if row else None

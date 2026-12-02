@@ -69,3 +69,37 @@ def fake_router(script: list[list] | None = None):
     from bolo.llm import AnthropicProvider, Router
 
     return Router([AnthropicProvider("fake", "fake-model", client=FakeClient(script))])
+
+
+class FakeOlostep:
+    """Stands in for bolo.olostep.Olostep in API tests."""
+
+    def __init__(self, pages=None, json_content=None, markdown="", search=None, error=None):
+        from bolo.olostep import OlostepError
+
+        self.pages, self.json_content, self.markdown, self.results = pages or [], json_content, markdown, search or []
+        self.error = OlostepError(error) if error else None
+        self.configured, self.credits_used, self.requests_made, self.calls = True, 0.0, 0, []
+
+    def status(self) -> dict:
+        return {"configured": True, "credits_used": self.credits_used, "requests_made": self.requests_made,
+                "keys": 1, "keys_usable": 1, "active_key": 1}
+
+    async def scrape(self, url, formats=("markdown",), llm_schema=None):
+        self.calls.append(("scrape", url))
+        if self.error:
+            raise self.error
+        self.credits_used += 1
+        return {"markdown_content": self.markdown, "json_content": self.json_content}
+
+    async def crawl(self, start_url, max_pages=15, timeout_s=90):
+        self.calls.append(("crawl", start_url))
+        if self.error:
+            raise self.error
+        return self.pages
+
+    async def search(self, query):
+        self.calls.append(("search", query))
+        if self.error:
+            raise self.error
+        return self.results

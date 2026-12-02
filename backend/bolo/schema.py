@@ -15,6 +15,13 @@ FieldType = Literal["text", "date", "phone", "number", "choice", "digits"]
 FORMS_DIR = Path(__file__).resolve().parents[2] / "forms"
 
 
+class ShowIf(BaseModel):
+    """Ask this field only when another field's answer is one of `in`."""
+    model_config = {"populate_by_name": True}
+    field: str
+    in_: list[str] = PField(alias="in")
+
+
 class FormField(BaseModel):
     id: str
     label: str
@@ -26,6 +33,15 @@ class FormField(BaseModel):
     min: float | None = None
     max: float | None = None
     when: Literal["past", "future", "any"] = "past"  # dates: birth dates are past, bookings future
+    show_if: ShowIf | None = None
+    verify_web: bool = False  # after the call, check this answer exists on the web (Olostep search)
+
+
+class DocumentSpec(BaseModel):
+    """An ID the agent may ask for mid-call, to check spoken answers against."""
+    type: str
+    verify: list[str] = PField(default_factory=lambda: ["full_name", "dob"])
+    accept: list[str] = PField(default_factory=list)  # fallbacks if the caller lacks `type`
 
 
 class Brand(BaseModel):
@@ -42,6 +58,10 @@ class FormSchema(BaseModel):
     description: str = ""           # what the printed form says
     category: str = "general"
     listed: bool = True  # False = kept for tests/archive, hidden from the dashboard
+    documents: list[DocumentSpec] = PField(default_factory=list)
+    source_url: str | None = None            # page the form was built from (Olostep)
+    knowledge_urls: list[str] = PField(default_factory=list)  # pages the agent learns facts from
+    watch_url: str | None = None             # careers/openings page watched for new openings
     brand: Brand = PField(default_factory=Brand)
     fields: list[FormField] = PField(default_factory=list)
 
@@ -63,6 +83,14 @@ def _digits(value: str) -> str:
     return re.sub(r"\D", "", value)
 
 
+_NOT_A_NAME = re.compile(
+    r"\d|\b(rupees?|rs|inr|lakhs?|thousand|hundred|crore|twenty|thirty|forty|fifty|hazaar|hazar|lakh)\b", re.I)
+
+
+_ACK = re.compile(r"(haan|haa|han|ha|ji|haan ji|ji haan|yes|yeah|yep|no|nope|nahi|nahin|ok|okay|theek hai|sahi|"
+                  r"correct|right|please continue|continue|हाँ|हां|जी|हाँ जी|नहीं|ठीक है|सही)")
+
+
 def normalise(field: FormField, raw: object) -> str:
     """Return the canonical string for a value, or raise ValidationError."""
     value = str(raw).strip()
@@ -70,7 +98,12 @@ def normalise(field: FormField, raw: object) -> str:
         raise ValidationError(f"{field.label} is empty.")
 
     if field.type == "text":
-        return re.sub(r"\s+", " ", value)
+        value = re.sub(r"\s+", " ", value)
+        if _ACK.fullmatch(value.lower().strip(" .,!?।")):
+            raise ValidationError(f"'{value}' is a yes/no reply, not a {field.label}. Ask for the {field.label} again.")
+        if field.id.endswith("name") and _NOT_A_NAME.search(value):
+            raise ValidationError(f"{field.label} looks like a number or amount, not a name. Ask for the name again.")
+        return value
 
     if field.type == "date":
         cleaned = value.replace(",", " ")
@@ -126,19 +159,22 @@ def normalise(field: FormField, raw: object) -> str:
     raise ValidationError(f"Unsupported field type {field.type}.")
 
 
-def load_form(form_id: str, forms_dir: Path = FORMS_DIR) -> FormSchema:
+def load_form(form_id: str, forms_dir: Path | None = None) -> FormSchema:
+    forms_dir = forms_dir or FORMS_DIR
     path = forms_dir / f"{form_id}.json"
     if not path.exists():
         raise KeyError(f"No form '{form_id}' in {forms_dir}")
     return FormSchema.model_validate(json.loads(path.read_text()))
 
 
-def list_forms(forms_dir: Path = FORMS_DIR, include_hidden: bool = False) -> list[FormSchema]:
+def list_forms(forms_dir: Path | None = None, include_hidden: bool = False) -> list[FormSchema]:
+    forms_dir = forms_dir or FORMS_DIR
     forms = [FormSchema.model_validate(json.loads(p.read_text())) for p in sorted(forms_dir.glob("*.json"))]
     return forms if include_hidden else [f for f in forms if f.listed]
 
 
 DEFAULT_FORM = "delivery_partner_v1"
+BUILDER_FORM = "__builder__"  # active-form value: the phone line builds a new form by voice
 _ACTIVE_FILE = FORMS_DIR / ".active"
 
 
@@ -146,7 +182,7 @@ def get_active_form_id() -> str:
     """Form the phone line uses for new calls (set from the dashboard)."""
     try:
         fid = _ACTIVE_FILE.read_text().strip()
-        if (FORMS_DIR / f"{fid}.json").exists():
+        if fid == BUILDER_FORM or (FORMS_DIR / f"{fid}.json").exists():
             return fid
     except OSError:
         pass
@@ -154,5 +190,28 @@ def get_active_form_id() -> str:
 
 
 def set_active_form_id(form_id: str) -> None:
-    load_form(form_id)  # raises KeyError if missing
+    if form_id != BUILDER_FORM:
+        load_form(form_id)  # raises KeyError if missing
     _ACTIVE_FILE.write_text(form_id)
+
+
+LINE_LANGUAGES = ("ask", "hi", "ta", "te", "ml", "en")
+DEFAULT_LANGUAGE = "hi"
+_LANGUAGE_FILE = FORMS_DIR / ".language"
+
+
+def get_active_language() -> str:
+    """Greeting language for new calls on the phone line: a code, or "ask" to let the caller pick."""
+    try:
+        lang = _LANGUAGE_FILE.read_text().strip()
+        if lang in LINE_LANGUAGES:
+            return lang
+    except OSError:
+        pass
+    return DEFAULT_LANGUAGE
+
+
+def set_active_language(lang: str) -> None:
+    if lang not in LINE_LANGUAGES:
+        raise ValueError(f"language must be one of {', '.join(LINE_LANGUAGES)}")
+    _LANGUAGE_FILE.write_text(lang)

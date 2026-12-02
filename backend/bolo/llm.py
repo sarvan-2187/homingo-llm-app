@@ -107,7 +107,8 @@ class AnthropicProvider:
 class OpenAICompatProvider:
     def __init__(self, name: str, model: str, base_url: str | None = None, api_key: str | None = None,
                  client: Any = None, extra_headers: dict | None = None, extra_params: dict | None = None,
-                 min_tokens: int = 1024, placeholder_signature: str | None = None) -> None:
+                 min_tokens: int = 1024, placeholder_signature: str | None = None,
+                 vision: bool = False) -> None:
         self.name, self.model = name, model
         if client is None:
             from openai import AsyncOpenAI
@@ -121,6 +122,7 @@ class OpenAICompatProvider:
         # Gemini rejects tool calls in history that have no thought_signature (e.g. calls another
         # provider made before a failover). Google documents this placeholder for such history.
         self.placeholder_signature = placeholder_signature
+        self.vision = vision  # can read images (used for the ID check)
 
     @staticmethod
     def to_messages(system: str, history: list[dict], placeholder_signature: str | None = None) -> list[dict]:
@@ -159,6 +161,22 @@ class OpenAICompatProvider:
                 fn["parameters"] = t["input_schema"]
             out.append({"type": "function", "function": fn})
         return out
+
+    async def see(self, prompt: str, image: bytes, mime: str) -> str:
+        """One vision request: text prompt + image, returns the reply text."""
+        import base64
+
+        data_url = f"data:{mime};base64,{base64.b64encode(image).decode()}"
+        resp = await self.client.chat.completions.create(
+            model=self.model,
+            max_tokens=max(600, self.min_tokens),
+            messages=[{"role": "user", "content": [
+                {"type": "text", "text": prompt},
+                {"type": "image_url", "image_url": {"url": data_url}},
+            ]}],
+            **self.extra_params,
+        )
+        return resp.choices[0].message.content or ""
 
     async def stream(self, system, tools, history, max_tokens):
         kwargs: dict[str, Any] = dict(
@@ -320,6 +338,20 @@ class Router:
                     if spoke:
                         yield TextDelta(" ")  # next provider restarts the reply; keep words apart
 
+    async def vision(self, prompt: str, image: bytes, mime: str) -> str:
+        """Ask a vision-capable provider about an image, with the same failover and cooldowns."""
+        errors = []
+        candidates = [p for p in self.ready() if getattr(p, "vision", False)]
+        for p in candidates:
+            try:
+                out = await p.see(prompt, image, mime)
+                self.down_until.pop(p.name, None)
+                return out
+            except Exception as exc:  # noqa: BLE001
+                self.down_until[p.name] = self.clock() + cooldown_for(exc)
+                errors.append(f"{p.name}: {type(exc).__name__}: {str(exc)[:120]}")
+        raise AllProvidersFailed("No vision provider worked: " + (" | ".join(errors) or "none configured"))
+
     async def complete(self, system: str, text: str, max_tokens: int = 300) -> str:
         out = ""
         async for ev in self.stream(system, [], [{"role": "user", "text": text}], max_tokens):
@@ -333,7 +365,7 @@ class Router:
 PRESETS: dict[str, dict[str, Any]] = {
     "gemini": {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
                "model": "gemini-flash-lite-latest", "extra": {"reasoning_effort": "low"},
-               "placeholder_signature": "skip_thought_signature_validator"},
+               "placeholder_signature": "skip_thought_signature_validator", "vision": True},
     "groq": {"base_url": "https://api.groq.com/openai/v1", "model": "qwen/qwen3.8-27b",
              "extra": {"reasoning_effort": "low", "temperature": 0.3}},
     "openrouter": {"base_url": "https://openrouter.ai/api/v1", "model": "meta-llama/llama-3.3-70b-instruct:free"},
@@ -390,7 +422,8 @@ def provider_from_env(name: str, env: dict[str, str] | None = None) -> Provider 
     if env.get(f"{key_prefix}_EXTRA"):  # JSON merged into each request, e.g. {"reasoning_effort":"none"}
         extra.update(json.loads(env[f"{key_prefix}_EXTRA"]))
     return OpenAICompatProvider(name, model, base_url=base_url, api_key=key, extra_headers=headers,
-                                extra_params=extra, placeholder_signature=preset.get("placeholder_signature"))
+                                extra_params=extra, placeholder_signature=preset.get("placeholder_signature"),
+                                vision=bool(preset.get("vision")) or env.get(f"{key_prefix}_VISION") == "1")
 
 
 DEFAULT_PROVIDERS = ("gemini,gemini:gemini-3.1-flash-lite,groq,groq:openai/gpt-oss-120b,openrouter,anthropic")

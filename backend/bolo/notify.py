@@ -140,20 +140,54 @@ def e164(number: str, default_cc: str = "91") -> str:
     return "+" + digits
 
 
-def deliver(to: str, body: str, reference: str | None, channels: list[Channel] | None = None) -> dict:
-    """Try channels in order. Never raises. Returns what happened, for the dashboard."""
+def deliver(to: str, body: str, reference: str | None, channels: list[Channel] | None = None,
+            mode: str | None = None) -> dict:
+    """Send a message. Never raises. Returns what happened, for the dashboard.
+
+    mode "first" (default, RECEIPT_MODE): stop at the first channel that works.
+    mode "all": send on every working channel (SMS and WhatsApp); log only if none worked.
+    """
     channels = channels_from_env() if channels is None else channels
+    mode = mode or os.getenv("RECEIPT_MODE", "first")
     to_e164 = e164(to)
-    attempts = []
+    attempts: list[dict] = []
+    delivered: list[str] = []
+    ids: dict[str, str | None] = {}
     for ch in channels:
+        if ch.name == "log" and delivered:
+            break  # a real channel already delivered; skip the demo fallback
         try:
             mid = ch.send(to_e164, body, reference)
-            sent = ch.name != "log"
             attempts.append({"channel": ch.name, "ok": True})
-            return {"sent": sent, "channel": ch.name, "to": to_e164, "body": body, "id": mid,
-                    "attempts": attempts, **({} if sent else {"reason": "demo mode: not sent, shown here"})}
+            if ch.name == "log":
+                return {"sent": False, "channel": "log", "channels": [], "to": to_e164, "body": body,
+                        "attempts": attempts, "reason": "demo mode: not sent, shown here"}
+            delivered.append(ch.name)
+            ids[ch.name] = mid
+            if mode != "all":
+                break
         except Exception as exc:  # noqa: BLE001 - try the next channel
-            log.warning("receipt via %s failed: %s", ch.name, exc)
+            log.warning("message via %s failed: %s", ch.name, exc)
             attempts.append({"channel": ch.name, "ok": False, "error": str(exc)[:200]})
-    return {"sent": False, "channel": None, "to": to_e164, "body": body, "attempts": attempts,
+    if delivered:
+        return {"sent": True, "channel": delivered[0], "channels": delivered, "to": to_e164, "body": body,
+                "id": ids[delivered[0]], "attempts": attempts}
+    return {"sent": False, "channel": None, "channels": [], "to": to_e164, "body": body, "attempts": attempts,
             "reason": "all channels failed"}
+
+
+def alert(kind: str, text: str, channels: list[Channel] | None = None) -> list[dict]:
+    """Staff alert (new application, handoff, ID mismatch) to every ALERT_TO number. Never raises."""
+    numbers = [n.strip() for n in (os.getenv("ALERT_TO") or "").split(",") if n.strip()]
+    if not numbers:
+        return []
+    if channels is None:
+        names = os.getenv("ALERT_CHANNELS") or os.getenv("SMS_PROVIDERS") or "android,whatsapp,twilio,log"
+        channels = channels_from_env({**os.environ, "SMS_PROVIDERS": names})
+    out = []
+    for n in numbers:
+        try:
+            out.append({"kind": kind, **deliver(n, text, None, channels, mode="all")})
+        except Exception as exc:  # noqa: BLE001
+            out.append({"kind": kind, "sent": False, "to": n, "reason": str(exc)[:200]})
+    return out

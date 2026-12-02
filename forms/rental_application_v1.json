@@ -35,7 +35,8 @@
       "label": "Preferred area",
       "type": "text",
       "required": true,
-      "help": "The locality you want to live in, or near which office or school."
+      "help": "The locality you want to live in, or near which office or school.",
+      "verify_web": true
     },
     {
       "id": "home_type",
@@ -93,6 +94,20 @@
         "other"
       ],
       "required": true
+    }
+  ],
+  "documents": [
+    {
+      "type": "any_photo_id",
+      "verify": [
+        "full_name"
+      ],
+      "accept": [
+        "aadhaar",
+        "pan",
+        "driving_licence",
+        "voter_id"
+      ]
     }
   ]
 }

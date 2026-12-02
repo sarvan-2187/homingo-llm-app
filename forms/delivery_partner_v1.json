@@ -43,7 +43,8 @@
       "label": "Area or locality you want to deliver in",
       "type": "text",
       "required": true,
-      "help": "The neighbourhood you know well, for example Anna Nagar or Koramangala."
+      "help": "The neighbourhood you know well, for example Anna Nagar or Koramangala.",
+      "verify_web": true
     },
     {
       "id": "vehicle",
@@ -69,7 +70,15 @@
         "no",
         "applied"
       ],
-      "help": "A licence is needed for scooters and motorcycles, not for bicycles."
+      "help": "A licence is needed for scooters and motorcycles.",
+      "show_if": {
+        "field": "vehicle",
+        "in": [
+          "scooter",
+          "motorcycle",
+          "electric scooter"
+        ]
+      }
     },
     {
       "id": "shift",
@@ -97,6 +106,20 @@
       "when": "future",
       "required": true,
       "help": "The first day you can start working."
+    }
+  ],
+  "documents": [
+    {
+      "type": "driving_licence",
+      "verify": [
+        "full_name",
+        "dob"
+      ],
+      "accept": [
+        "aadhaar",
+        "voter_id",
+        "any_photo_id"
+      ]
     }
   ]
 }

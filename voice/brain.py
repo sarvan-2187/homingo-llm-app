@@ -15,6 +15,7 @@ from loguru import logger
 
 from pipecat.frames.frames import (
     Frame,
+    InputDTMFFrame,
     InterruptionFrame,
     LLMContextFrame,
     LLMFullResponseEndFrame,
@@ -39,14 +40,24 @@ def last_user_text(messages: list) -> str | None:
     return None
 
 
+KEYPAD_LANGUAGES = {"1": ("hi", "Hindi"), "2": ("ta", "Tamil"), "3": ("en", "English")}
+
+
+def keypad_language(digit: str) -> tuple[str, str] | None:
+    """Keypad choice at the start of a call: 1 Hindi, 2 Tamil, 3 English."""
+    return KEYPAD_LANGUAGES.get(digit)
+
+
 class BackendBrain(FrameProcessor):
     def __init__(
         self,
         api_url: str,
-        call_id: str,
+        call_id: str | None,
         tts_settings_for: Callable[[str], object | None] | None = None,
         on_call_over: Callable[[str], Awaitable[None]] | None = None,
         http: httpx.AsyncClient | None = None,
+        language_of_last_turn: Callable[[], str | None] | None = None,
+        pace_settings_for: Callable[[str], object | None] | None = None,
         **kwargs,
     ) -> None:
         super().__init__(**kwargs)
@@ -58,6 +69,13 @@ class BackendBrain(FrameProcessor):
         self._language: str | None = None
         self._tts_settings_for = tts_settings_for
         self._on_call_over = on_call_over
+        self._turn_language = language_of_last_turn
+        self._pace_settings_for = pace_settings_for
+        self._pace = "normal"
+        self._forced_lang: str | None = None
+
+    def set_call_id(self, call_id: str) -> None:
+        self._call_id = call_id
 
     async def cleanup(self) -> None:
         await super().cleanup()
@@ -66,11 +84,21 @@ class BackendBrain(FrameProcessor):
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         await super().process_frame(frame, direction)
         if isinstance(frame, LLMContextFrame):
+            if self._call_id is None:
+                return  # caller not connected yet
             text = last_user_text(frame.context.get_messages())
             if text is None and self._greeted:
                 return  # empty turn (noise); stay quiet
             await self._cancel()
             self._task = self.create_task(self._respond(text))
+        elif isinstance(frame, InputDTMFFrame):
+            choice = keypad_language(getattr(frame.button, "value", str(frame.button)))
+            if choice and self._call_id:
+                code, name = choice
+                await self._cancel()
+                self._forced_lang = code
+                self._task = self.create_task(self._respond(f"(caller pressed {frame.button.value}: {name})"))
+            await self.push_frame(frame, direction)
         elif isinstance(frame, (InterruptionFrame, UserTurnResponseCancelFrame)):
             await self._cancel()
             await self.push_frame(frame, direction)
@@ -88,6 +116,10 @@ class BackendBrain(FrameProcessor):
             self._greeted = True
         else:
             url, body = f"{self._api}/api/calls/{self._call_id}/turn", {"text": text}
+            lang = self._forced_lang or (self._turn_language() if self._turn_language else None)
+            self._forced_lang = None
+            if lang:
+                body["lang"] = lang  # language speech-to-text heard; the backend shows it live
             logger.info(f"caller: {text}")
 
         await self.push_frame(LLMFullResponseStartFrame())
@@ -116,5 +148,12 @@ class BackendBrain(FrameProcessor):
                 logger.info(f"switching TTS voice for language {lang}")
                 await self.push_frame(TTSUpdateSettingsFrame(delta=settings))
             self._language = lang
+        pace = snap.get("pace") or "normal"
+        if pace != self._pace and self._pace_settings_for:
+            settings = self._pace_settings_for(pace)
+            if settings is not None:
+                logger.info(f"speech pace -> {pace}")
+                await self.push_frame(TTSUpdateSettingsFrame(delta=settings))
+            self._pace = pace
         if snap.get("status") in ("ended", "handoff") and self._on_call_over:
             await self._on_call_over(snap["status"])

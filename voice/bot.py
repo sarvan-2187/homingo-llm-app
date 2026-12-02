@@ -44,23 +44,23 @@ load_dotenv(override=True)
 API_URL = os.getenv("BOLO_API_URL", "http://localhost:8000")
 FORM_ID = os.getenv("BOLO_FORM_ID") or None  # None = whichever form is active on the dashboard
 DEFAULT_LANG = os.getenv("BOLO_DEFAULT_LANG", "hi")          # language of the greeting
-GREETING_LANGUAGE = os.getenv("BOLO_GREETING_LANGUAGE", "Hindi")
+GREETING_LANGUAGE = os.getenv("BOLO_GREETING_LANGUAGE") or None  # None = language set on the dashboard
 
 STT_ENGINE = os.getenv("STT_ENGINE", "whisper")
 TTS_ENGINE = os.getenv("TTS_ENGINE", "piper")
 
 # Piper voice per language. Check names at https://huggingface.co/rhasspy/piper-voices
+# Male voices only (team rule). Verified by median pitch, male = 70-160 Hz (2026-12-02):
+# ryan 151, pratham 102, venkatesh 135, arjun 134, Tamil speaker tag_01818 121.
+# Kannada, Gujarati, Marathi and Bengali Piper voices measured female, so they are left out:
+# Marathi (Devanagari) uses the Hindi voice; other scripts need TTS_ENGINE=sarvam.
 PIPER_VOICES: dict[str, str] = {
-    "en": "en_US-lessac-medium",
+    "en": "en_US-ryan-high",
     "hi": "hi_IN-pratham-medium",
-    "ta": "ta_IN-google-medium",
+    "mr": "hi_IN-pratham-medium",
     "te": "te_IN-venkatesh-medium",
-    "kn": "kn_IN-google-medium",
     "ml": "ml_IN-arjun-medium",
-    "mr": "mr_IN-google-medium",
-    "gu": "gu_IN-google-medium",
-    "bn": "bn_BD-google-medium",
-    "ur": "ur_PK-fasih-medium",
+    "ta": "ta_IN-google-medium#tag_01818",
     **json.loads(os.getenv("PIPER_VOICES", "{}")),
 }
 SARVAM_LANGS = {"hi", "ta", "te", "kn", "ml", "bn", "gu", "mr", "pa", "od", "en"}
@@ -113,6 +113,17 @@ def make_tts():
                                use_cuda=os.getenv("PIPER_CUDA", "0") == "1")
 
 
+def pace_settings_for(pace: str):
+    """Slower speech in simple mode (confused caller)."""
+    if TTS_ENGINE == "sarvam":
+        from pipecat.services.sarvam.tts import SarvamTTSService
+
+        return SarvamTTSService.Settings(pace=0.85 if pace == "simple" else 1.0)
+    from pipecat.services.piper.tts import PiperTTSService
+
+    return PiperTTSService.Settings(length_scale=1.25 if pace == "simple" else 1.0)
+
+
 def make_language_switcher(stt, tts):
     """Called by the brain when the backend learns the caller's language."""
 
@@ -134,10 +145,28 @@ def make_language_switcher(stt, tts):
 async def start_backend_call(caller: str | None, channel: str) -> str:
     async with httpx.AsyncClient(timeout=10) as http:
         r = await http.post(f"{API_URL}/api/calls", json={
-            **({"form_id": FORM_ID} if FORM_ID else {}), "caller": caller, "channel": channel, "greeting_language": GREETING_LANGUAGE,
+            **({"form_id": FORM_ID} if FORM_ID else {}), "caller": caller, "channel": channel,
+            **({"greeting_language": GREETING_LANGUAGE} if GREETING_LANGUAGE else {}),
         })
         r.raise_for_status()
         return r.json()["call_id"]
+
+
+def hints_enabled() -> bool:
+    """BOLO_STT_HINTS=0 turns off form vocabulary hints (they can push Hindi into Latin letters)."""
+    return os.getenv("BOLO_STT_HINTS", "1") != "0"
+
+
+async def fetch_hints(call_id: str) -> str | None:
+    """Form vocabulary for Whisper (brand name, question labels, answer options)."""
+    try:
+        async with httpx.AsyncClient(timeout=5) as http:
+            form_id = (await http.get(f"{API_URL}/api/calls/{call_id}")).json()["form_id"]
+            if form_id.startswith("__"):
+                return None
+            return (await http.get(f"{API_URL}/api/forms/{form_id}/hints")).json()["text"]
+    except (httpx.HTTPError, KeyError, ValueError):
+        return None
 
 
 async def end_backend_call(call_id: str) -> None:
@@ -162,10 +191,23 @@ def _transport_params() -> dict:
     return params
 
 
-async def run_bot(transport, channel: str, caller: str | None = None) -> None:
-    call_id = await start_backend_call(caller, channel)
-    logger.info(f"call {call_id} started on {channel}")
+def caller_from_sip(data: dict) -> str | None:
+    """10-digit caller number from a SIP dial-in event. Prefers the X-Bolo-Caller header Asterisk adds,
+    then the From URI. Short extensions (softphone 6001) are not phone numbers and give None."""
+    import re
 
+    candidates = [(data.get("sipHeaders") or {}).get("X-Bolo-Caller"), data.get("sipFrom")]
+    for c in candidates:
+        if not c:
+            continue
+        m = re.search(r"sip:([^@>;]+)", c)
+        digits = re.sub(r"\D", "", m.group(1) if m else c)
+        if len(digits) >= 10:
+            return digits[-10:]
+    return None
+
+
+async def run_bot(transport, channel: str, caller: str | None = None) -> None:
     stt, tts = make_stt(), make_tts()
     if hasattr(tts, "preload"):
         await tts.preload([l.strip() for l in os.getenv("BOLO_PRELOAD_LANGS", "hi,en").split(",") if l.strip()])
@@ -174,12 +216,18 @@ async def run_bot(transport, channel: str, caller: str | None = None) -> None:
         context, user_params=LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer()))
 
     task: PipelineTask | None = None
+    call = {"id": None, "caller": caller}
 
     async def on_call_over(status: str) -> None:
-        logger.info(f"call {call_id} is {status}; hanging up after the goodbye")
+        logger.info(f"call {call['id']} is {status}; hanging up after the goodbye")
         await task.queue_frame(EndFrame())
 
-    brain = BackendBrain(API_URL, call_id, tts_settings_for=make_language_switcher(stt, tts), on_call_over=on_call_over)
+    # The backend call starts when the caller connects, so a SIP caller's number can be passed
+    # in and an unfinished application resumed ("welcome back").
+    brain = BackendBrain(API_URL, None, tts_settings_for=make_language_switcher(stt, tts),
+                         on_call_over=on_call_over,
+                         language_of_last_turn=lambda: getattr(stt, "last_language", None),
+                         pace_settings_for=pace_settings_for)
 
     pipeline = Pipeline([
         transport.input(),
@@ -192,8 +240,19 @@ async def run_bot(transport, channel: str, caller: str | None = None) -> None:
     ])
     task = PipelineTask(pipeline, params=PipelineParams(enable_metrics=True, enable_usage_metrics=True))
 
+    if channel == "sip":
+        @transport.event_handler("on_dialin_connected")
+        async def on_dialin_connected(transport, data):
+            call["caller"] = caller_from_sip(data or {}) or call["caller"]
+            logger.info(f"SIP call from {call['caller'] or 'unknown number'}")
+
     @transport.event_handler("on_client_connected")
     async def on_client_connected(transport, client):
+        call["id"] = await start_backend_call(call["caller"], channel)
+        brain.set_call_id(call["id"])
+        if hasattr(stt, "set_hints") and hints_enabled():
+            stt.set_hints(await fetch_hints(call["id"]))
+        logger.info(f"call {call['id']} started on {channel}")
         await task.queue_frames([LLMRunFrame()])  # empty context -> brain asks backend to greet
 
     @transport.event_handler("on_client_disconnected")
@@ -203,8 +262,9 @@ async def run_bot(transport, channel: str, caller: str | None = None) -> None:
     try:
         await PipelineRunner(handle_sigint=False).run(task)
     finally:
-        await end_backend_call(call_id)
-        logger.info(f"call {call_id} closed")
+        if call["id"]:
+            await end_backend_call(call["id"])
+        logger.info(f"call {call['id']} closed")
 
 
 async def bot(runner_args: RunnerArguments):

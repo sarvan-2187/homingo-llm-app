@@ -76,3 +76,41 @@ def test_log_fallback_and_env_skips_unconfigured():
     assert [c.name for c in chans] == ["log"]
     out = deliver("9876543210", "hello", None, chans)
     assert out["channel"] == "log" and out["sent"] is False and "demo" in out["reason"]
+
+
+# ---------- Task 16: both channels + staff alerts ----------
+class Rec:
+    def __init__(self, name, fail=False):
+        self.name, self.fail, self.sent = name, fail, []
+
+    def configured(self):
+        return True
+
+    def send(self, to, body, ref):
+        if self.fail:
+            raise RuntimeError(f"{self.name} down")
+        self.sent.append((to, body))
+        return f"{self.name}-id"
+
+
+def test_receipt_mode_all_sends_both():
+    sms, wa = Rec("android"), Rec("whatsapp")
+    out = deliver("9876543210", "hello", "R1", [sms, wa, LogOnly()], mode="all")
+    assert out["sent"] and out["channels"] == ["android", "whatsapp"]
+    assert sms.sent and wa.sent
+
+
+def test_mode_all_falls_back_to_log_when_all_fail():
+    out = deliver("9876543210", "hello", "R1", [Rec("android", fail=True), LogOnly()], mode="all")
+    assert out["sent"] is False and out["channel"] == "log"
+
+
+def test_alert_never_raises(monkeypatch):
+    from bolo import notify
+
+    monkeypatch.setenv("ALERT_TO", "9000000001, 9000000002")
+    bad = Rec("android", fail=True)
+    res = notify.alert("submitted", "New application", channels=[bad])
+    assert len(res) == 2 and all(not r["sent"] for r in res)
+    monkeypatch.delenv("ALERT_TO")
+    assert notify.alert("submitted", "x", channels=[bad]) == []
