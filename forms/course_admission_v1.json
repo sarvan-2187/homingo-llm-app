@@ -1,5 +1,6 @@
 {
   "form_id": "course_admission_v1",
+  "org_id": "skillup",
   "title": "Skill Course Admission Application",
   "organisation": "SkillUp Academy",
   "category": "Education",

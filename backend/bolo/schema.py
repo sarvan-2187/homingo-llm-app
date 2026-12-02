@@ -55,6 +55,7 @@ class FormSchema(BaseModel):
     form_id: str
     title: str
     organisation: str = ""
+    org_id: str = "bolo"           # owning organisation (accounts.DEMO_ORGS); staff see only their own
     intro: str = ""                 # what the agent says this call is for
     description: str = ""           # what the printed form says
     category: str = "general"
@@ -200,6 +201,7 @@ def list_forms(forms_dir: Path | None = None, include_hidden: bool = False) -> l
 
 DEFAULT_FORM = "delivery_partner_v1"
 BUILDER_FORM = "__builder__"  # active-form value: the phone line builds a new form by voice
+MENU_FORM = "__menu__"  # active-form value: one number, the caller picks a form (see menu.py)
 _ACTIVE_FILE = FORMS_DIR / ".active"
 
 
@@ -207,7 +209,7 @@ def get_active_form_id() -> str:
     """Form the phone line uses for new calls (set from the dashboard)."""
     try:
         fid = _ACTIVE_FILE.read_text().strip()
-        if fid == BUILDER_FORM or (FORMS_DIR / f"{fid}.json").exists():
+        if fid in (BUILDER_FORM, MENU_FORM) or (FORMS_DIR / f"{fid}.json").exists():
             return fid
     except OSError:
         pass
@@ -215,7 +217,7 @@ def get_active_form_id() -> str:
 
 
 def set_active_form_id(form_id: str) -> None:
-    if form_id != BUILDER_FORM:
+    if form_id not in (BUILDER_FORM, MENU_FORM):
         load_form(form_id)  # raises KeyError if missing
     _ACTIVE_FILE.write_text(form_id)
 

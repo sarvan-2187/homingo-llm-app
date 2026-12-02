@@ -252,7 +252,8 @@ def import_google(html: str, url: str) -> dict[str, Any]:
     return _form(title, url, "google", b, description=str(data[1][0] or "")[:200])
 
 
-def import_form(url: str, organisation: str | None = None) -> dict[str, Any]:
+def import_form(url: str, organisation: str | None = None, org_id: str = "bolo",
+                make_live: bool = True) -> dict[str, Any]:
     """Fetch, import and publish as the live phone form. Returns a summary for the dashboard."""
     kind = form_kind(url)
     html = fetch(url)
@@ -261,6 +262,7 @@ def import_form(url: str, organisation: str | None = None) -> dict[str, Any]:
     draft.title, draft.organisation = form["title"], organisation or ""
     draft.category, draft.description = form["category"], form["description"]
     draft.fields = form["fields"]
-    form_id = builder.publish(draft, extra={"source_url": url, "target": form["target"]})
+    form_id = builder.publish(draft, extra={"source_url": url, "target": form["target"], "org_id": org_id},
+                              make_live=make_live)
     return {"form_id": form_id, "title": form["title"], "organisation": draft.organisation,
             "fields": [f["label"] for f in form["fields"]], "typing": True, "skipped": form["target"]["skipped"]}

@@ -51,11 +51,27 @@ def call_file(number: str, endpoints: dict[str, str]) -> str:
         "RetryTime: 30",
         "WaitTime: 30",
         "Context: internal",
-        "Extension: 100",
+        "Extension: 9595",
         "Priority: 1",
         f"Setvar: BOLO_CALLBACK_FOR={n}",
         "",
     ])
+
+
+def forget(number: str) -> int:
+    """Remove pending callbacks for this number (the applicant asked to delete their data)."""
+    n = _ten_digits(number)
+    spool = Path(os.getenv("ASTERISK_SPOOL_DIR") or DEFAULT_SPOOL)
+    removed = 0
+    if len(n) == 10 and spool.exists():
+        for f in spool.glob("bolo-*.call"):
+            try:
+                if f"BOLO_CALLBACK_FOR={n}" in f.read_text():
+                    f.unlink()
+                    removed += 1
+            except OSError:
+                pass
+    return removed
 
 
 def schedule(number: str) -> Path:

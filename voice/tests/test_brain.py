@@ -121,7 +121,7 @@ async def test_brain_slows_tts_on_simple():
     orig = http._transport.handler
 
     def handler(request):
-        if request.url.path.endswith("/abc"):
+        if request.url.path.endswith("/abc/brief"):
             return httpx.Response(200, json={"language": None, "status": "active", "pace": "simple"})
         return orig(request)
 
@@ -140,8 +140,9 @@ async def test_brain_slows_tts_on_simple():
 def test_keypad_digit_maps_to_language():
     from brain import keypad_language
 
-    assert keypad_language("1") == ("hi", "Hindi") and keypad_language("2") == ("ta", "Tamil")
-    assert keypad_language("3") == ("en", "English") and keypad_language("9") is None
+    assert keypad_language("1") == ("hi", "Hindi") and keypad_language("2") == ("hi-Latn", "Hinglish")
+    assert keypad_language("3") == ("ta", "Tamil") and keypad_language("4") == ("en", "English")
+    assert keypad_language("9") is None
 
 
 async def test_keypad_press_sends_language_turn():
@@ -151,8 +152,53 @@ async def test_keypad_press_sends_language_turn():
     http, seen = fake_backend()
     brain = BackendBrain("http://api", "abc", http=http)
     brain._greeted = True
-    await run_test(brain, frames_to_send=[InputDTMFFrame(button=KeypadEntry.TWO)],
+    await run_test(brain, frames_to_send=[InputDTMFFrame(button=KeypadEntry.THREE)],
                    expected_down_frames=[InputDTMFFrame, LLMFullResponseStartFrame, LLMTextFrame,
                                          LLMFullResponseEndFrame])
     body = json.loads(seen[0][2])
     assert body["lang"] == "ta" and "Tamil" in body["text"]
+
+
+def test_phone_calls_wait_longer_before_ending_a_turn(monkeypatch):
+    from bot import vad_stop_secs
+
+    monkeypatch.delenv("BOLO_VAD_STOP_SECS", raising=False)
+    assert vad_stop_secs("sip") == 0.5  # phone callers pause mid-sentence; 0.2 s split their words, 0.8 felt slow
+    assert vad_stop_secs("web") == 0.2
+    monkeypatch.setenv("BOLO_VAD_STOP_SECS", "1.0")
+    assert vad_stop_secs("sip") == 1.0
+
+
+def test_phone_bot_waits_for_calls_without_idle_restart():
+    from bot import task_idle_kwargs
+
+    assert task_idle_kwargs("sip") == {"idle_timeout_secs": None}  # a restart leaves the line dead for seconds
+    assert task_idle_kwargs("web") == {}
+
+
+def test_groq_stt_engine(monkeypatch):
+    import bot
+
+    monkeypatch.setattr(bot, "STT_ENGINE", "groq")
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    stt = bot.make_stt()
+    assert type(stt).__name__ == "GroqSTTService"
+    assert "turbo" in str(stt._settings.model)  # fast multilingual Whisper
+
+
+@pytest.mark.parametrize("status", ["submitted", "deleted"])
+async def test_hangs_up_after_submission_or_delete(status):
+    http, _ = fake_backend(status=status)
+    over = []
+
+    async def on_over(s):
+        over.append(s)
+
+    brain = BackendBrain("http://api", "abc", http=http, on_call_over=on_over)
+    brain._greeted = True
+    await run_test(
+        brain,
+        frames_to_send=[LLMContextFrame(ctx(("user", "haan sahi hai")))],
+        expected_down_frames=[LLMFullResponseStartFrame, LLMTextFrame, LLMFullResponseEndFrame],
+    )
+    assert over == [status]

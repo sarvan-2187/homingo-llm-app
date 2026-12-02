@@ -9,7 +9,7 @@ import httpx
 import websockets
 from playwright.async_api import async_playwright
 
-from .runner import Runner
+from .runner import Runner, sign_in
 
 API = os.getenv("BOLO_API_URL", "http://localhost:8000")
 
@@ -22,9 +22,10 @@ async def main() -> None:
         ctx = await browser.new_context(no_viewport=True)
         async with httpx.AsyncClient(base_url=API, timeout=20) as api:
             runner = Runner(api, ctx.new_page)
-            ws_url = API.replace("http", "ws", 1) + "/ws"
             while True:
                 try:
+                    token = await sign_in(api)
+                    ws_url = API.replace("http", "ws", 1) + "/ws" + (f"?token={token}" if token else "")
                     async with websockets.connect(ws_url, origin=API.replace(":8000", ":3000")) as ws:
                         logging.info("Filler connected to %s, waiting for a call on an imported form", API)
                         async for msg in ws:

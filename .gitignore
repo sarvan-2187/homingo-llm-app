@@ -15,3 +15,8 @@ voice/asterisk/spool/
 voice/asterisk/spool-staging/
 forms/.language
 forms/kb/
+
+# Mac phone setup: generated passwords and config
+voice/asterisk/mac/secrets.env
+voice/asterisk/mac/pjsip.conf
+voice/asterisk/mac/softphones.txt

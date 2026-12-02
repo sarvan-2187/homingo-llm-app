@@ -9,7 +9,7 @@ from .fakes import fake_router
 
 def test_call_file_for_softphone():
     text = callback.call_file("9876543210", {"9876543210": "6001"})
-    assert "Channel: PJSIP/6001" in text and "Context: internal" in text and "Extension: 100" in text
+    assert "Channel: PJSIP/6001" in text and "Context: internal" in text and "Extension: 9595" in text
     assert "MaxRetries: 1" in text
 
 

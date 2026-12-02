@@ -1,8 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { isStaff, useSession } from "@/lib/auth";
 import { AudioLines, BrainCircuit, BadgeCheck, MessageSquareReply, Keyboard, Cpu, Globe, Phone } from "lucide-react";
-import { api, applyEvent, langName, WS_URL, type BoloEvent, type Call, type Calls } from "@/lib/bolo";
+import { api, applyEvent, langName, wsUrl, type BoloEvent, type Call, type Calls } from "@/lib/bolo";
 
 type Stage = "heard" | "understood" | "checked" | "readback" | "typed";
 type Timeline = Record<string, Partial<Record<Stage, number>> & { heard_text?: string }>;
@@ -17,6 +19,11 @@ const STAGES: { key: Stage; label: string; Icon: typeof AudioLines }[] = [
 
 /** Backstage: how each answer travels from the caller's voice into the real form. For the second laptop. */
 export default function Backstage() {
+  const session = useSession();
+  const router = useRouter();
+  useEffect(() => {
+    if (session === null || (session && !isStaff(session))) router.replace("/login?tab=org&next=/backstage");
+  }, [session, router]);
   const [calls, setCalls] = useState<Calls>({});
   const [times, setTimes] = useState<Record<string, Timeline>>({});
   const lastCaller = useRef<Record<string, string>>({});
@@ -50,7 +57,7 @@ export default function Backstage() {
     let retry: ReturnType<typeof setTimeout>;
     let stopped = false;
     const connect = () => {
-      ws = new WebSocket(WS_URL);
+      ws = new WebSocket(wsUrl());
       ws.onopen = () => setConnected(true);
       ws.onclose = () => {
         setConnected(false);

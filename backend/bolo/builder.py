@@ -177,7 +177,7 @@ def run_builder_tool(draft: FormDraft, session, name: str, args: dict[str, Any])
     return json.dumps(result, ensure_ascii=False)
 
 
-def publish(draft: FormDraft, extra: dict[str, Any] | None = None) -> str:
+def publish(draft: FormDraft, extra: dict[str, Any] | None = None, make_live: bool = True) -> str:
     """Validate, write forms/<slug>_vN.json, make it the live form, render its blank PDF."""
     from .pdfdesign import render_form_pdf
 
@@ -185,7 +185,10 @@ def publish(draft: FormDraft, extra: dict[str, Any] | None = None) -> str:
         raise ValueError("Add at least one question before publishing.")
     if not draft.title:
         raise ValueError("Set the form title first (set_form_info).")
-    path = next_version_path(slugify(draft.title))
+    if draft.published_form_id and (schema.FORMS_DIR / f"{draft.published_form_id}.json").exists():
+        path = schema.FORMS_DIR / f"{draft.published_form_id}.json"  # same call, corrected again: update it
+    else:
+        path = next_version_path(slugify(draft.title))
     data = {
         "form_id": path.stem,
         "title": draft.title,
@@ -200,7 +203,8 @@ def publish(draft: FormDraft, extra: dict[str, Any] | None = None) -> str:
     }
     form = schema.FormSchema.model_validate(data)
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
-    schema.set_active_form_id(form.form_id)
+    if make_live:
+        schema.set_active_form_id(form.form_id)
     pdf_dir = schema.FORMS_DIR / "pdf"
     pdf_dir.mkdir(exist_ok=True)
     (pdf_dir / f"{form.form_id}.pdf").write_bytes(render_form_pdf(form, None))

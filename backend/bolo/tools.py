@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from typing import Any
 
@@ -10,7 +11,32 @@ from .readback import read_back
 from .schema import ValidationError
 from .session import CallSession
 
+def consent_required() -> bool:
+    return os.getenv("BOLO_REQUIRE_CONSENT", "1") != "0"
+
+
+NEEDS_CONSENT = {"set_field", "confirm_field", "submit_form", "request_document", "resume_application"}
+
 TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "record_consent",
+        "description": "Record the caller's answer to the consent question asked at the start of the call. "
+                       "agreed=true only if they clearly said yes. If false, the call ends and nothing is saved.",
+        "input_schema": {"type": "object", "properties": {"agreed": {"type": "boolean"}}, "required": ["agreed"]},
+    },
+    {
+        "name": "check_status",
+        "description": "The caller asks about the status of an application they made earlier (any organisation). "
+                       "Without a reference it uses their caller ID; if that is missing, ask for the reference "
+                       "from their SMS and pass it. Never reveal answers, only the status.",
+        "input_schema": {"type": "object", "properties": {"reference": {"type": "string"}}},
+    },
+    {
+        "name": "delete_my_data",
+        "description": "The caller asks to delete their data. First call without a code (sends a 6-digit code by "
+                       "SMS to their number), then ask them to read it and call again with code.",
+        "input_schema": {"type": "object", "properties": {"code": {"type": "string"}}},
+    },
     {
         "name": "set_field",
         "description": (
@@ -59,7 +85,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "set_language",
-        "description": "Record the caller's main language as a BCP-47 code (e.g. hi, ta, te, kn, mr, bn, en). Call when you first detect it or when it changes.",
+        "description": "Record the caller's main language as a code: hi, ta, te, kn, ml, mr, bn, en, or hi-Latn for Hinglish (Hindi in Roman letters mixed with English), ta-Latn for Tanglish. Call when you first detect it or when the caller asks to change.",
         "input_schema": {
             "type": "object",
             "properties": {"language": {"type": "string"}},
@@ -117,7 +143,23 @@ TOOLS: list[dict[str, Any]] = [
 def run_tool(session: CallSession, name: str, args: dict[str, Any]) -> str:
     """Execute a tool. Always returns a string for the model; errors come back as text, never raise."""
     try:
-        if name == "set_field":
+        if name in NEEDS_CONSENT and consent_required() and session.consent_at is None:
+            return json.dumps({"ok": False, "error": "consent_needed",
+                               "say": "First tell the caller who receives the answers and ask if they agree. "
+                                      "Call record_consent with their answer."}, ensure_ascii=False)
+        if name == "check_status":
+            result = _check_status(session, args.get("reference"))
+        elif name == "delete_my_data":
+            result = _delete_my_data(session, args.get("code"))
+        elif name == "record_consent":
+            if args.get("agreed"):
+                session.give_consent()
+                result = {"ok": True, "say": "Thank them and ask the first question."}
+            else:
+                session.decline()
+                result = {"ok": True, "say": "Say politely that nothing was saved, thank them, say goodbye. "
+                                             "Do not ask anything else."}
+        elif name == "set_field":
             _check_grounded(session, args["field_id"], str(args["value"]))
             conf = args.get("confidence", 1.0)
             if getattr(session, "_low_confidence_next", None) == args["field_id"]:
@@ -171,6 +213,65 @@ def run_tool(session: CallSession, name: str, args: dict[str, Any]) -> str:
         result = {"ok": False, "error": str(exc).strip("'\"")}
     result["form_state"] = session.progress_note()
     return json.dumps(result, ensure_ascii=False)
+
+
+def _caller_phone(session: CallSession) -> str | None:
+    """Caller ID, else a phone answer the caller already confirmed on this call."""
+    if session.caller:
+        return session.caller
+    st = session.fields.get("phone")
+    return st.value if st and st.confirmed else None
+
+
+def _check_status(session: CallSession, reference: str | None) -> dict[str, Any]:
+    from . import sms
+
+    svc = getattr(session, "applicants", None)
+    if svc is None:
+        return {"ok": False, "error": "unavailable"}
+    if reference:
+        r = svc.status_by_reference(reference)
+        if not r:
+            return {"ok": False, "error": "not_found", "say": "Say no application has that reference."}
+        return {"ok": True, "org_name": r["org_name"], "form_title": r["form_title"],
+                "status_word": sms.status_word(session.language, r["status"]),
+                "say": "Tell only the organisation and this status word."}
+    phone = session.caller  # status by phone needs caller ID: a typed number proves nothing
+    if not phone:
+        return {"ok": False, "error": "ask_reference", "say": "Ask for the reference number from their SMS."}
+    apps = svc.applications(phone)
+    if not apps:
+        return {"ok": False, "error": "no_applications", "say": "Say there are no applications from this number."}
+    return {"ok": True, "applications": [
+        {"org_name": a["org_name"], "form_title": a["form_title"],
+         "status": a["org_status"] or ("received" if a["status"] == "submitted" else a["status"]),
+         "status_word": sms.status_word(session.language, a["org_status"] or (
+             "received" if a["status"] == "submitted" else a["status"])),
+         **({"reason": a["org_status_reason"]} if a.get("org_status_reason") else {})} for a in apps[:5]],
+        "say": "Read each organisation and its status word in the caller's language."}
+
+
+def _delete_my_data(session: CallSession, code: str | None) -> dict[str, Any]:
+    svc = getattr(session, "applicants", None)
+    phone = _caller_phone(session)
+    if svc is None or not phone:
+        return {"ok": False, "error": "no_number", "say": "Say you need to know their mobile number first."}
+    if not code:
+        out = svc.start_delete(phone, session.language)
+        if not out["count"]:
+            return {"ok": False, "error": "no_applications", "say": "Say there is nothing saved for this number."}
+        if not out["sent"]:
+            return {"ok": False, "error": out.get("error", "not_sent"), "say": "Say the SMS could not be sent; "
+                    "they can try later or ask for an officer."}
+        return {"ok": True, "code_sent": True, "count": out["count"],
+                "say": f"Say: {out['count']} application(s) will be deleted. A code was sent by SMS to their "
+                       "number; ask them to read the 6 digits. This is the only code you may ask for."}
+    out = svc.confirm_delete(phone, code, session.language)
+    if out.get("error"):
+        return {"ok": False, "error": "bad_code", "say": "Say the code did not match; nothing was deleted."}
+    session.wipe_deleted()
+    return {"ok": True, "deleted": out["deleted"],
+            "say": "Say their data is deleted and an SMS confirms it. Thank them, say goodbye, call end_call."}
 
 
 def _request_document(session: CallSession, doc_type: str) -> dict[str, Any]:

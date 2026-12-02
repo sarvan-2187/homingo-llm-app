@@ -40,7 +40,13 @@ export type Call = {
   caller: string | null;
   channel: string;
   language: string | null;
-  status: "active" | "submitted" | "handoff" | "ended" | "resumed";
+  status: "active" | "submitted" | "handoff" | "ended" | "resumed" | "declined" | "deleted";
+  org_id?: string;
+  org_status?: OrgStatus | null;
+  org_status_reason?: string | null;
+  status_history?: { status: OrgStatus; reason: string | null; at: number; by: string | null }[];
+  consent_at?: number | null;
+  deleted_at?: number;
   reference: string | null;
   handoff_reason: string | null;
   started_at: number;
@@ -82,6 +88,16 @@ export type DocCheck = {
   extracted: { name: string | null; dob: string | null; number_last4: string | null };
 };
 
+export type OrgStatus = "received" | "under_review" | "approved" | "needs_document" | "rejected";
+
+export const ORG_STATUSES: { id: OrgStatus; label: string }[] = [
+  { id: "received", label: "Received" },
+  { id: "under_review", label: "Under review" },
+  { id: "approved", label: "Approved" },
+  { id: "needs_document", label: "Needs a document" },
+  { id: "rejected", label: "Rejected" },
+];
+
 export type BoloEvent =
   | { type: "call_started"; call_id: string; snapshot: Call }
   | { type: "transcript"; call_id: string; index: number; line: Line }
@@ -111,7 +127,10 @@ export type BoloEvent =
   | { type: "opening_alerts"; call_id: string; form_id: string; new: number; alerts: number }
   | { type: "active_form"; call_id: string; form_id: string }
   | { type: "typed"; call_id: string; field_id: string | null; status: string; detail?: string | null }
-  | ({ type: "lookup"; call_id: string; field_id: string } & Lookup);
+  | ({ type: "lookup"; call_id: string; field_id: string } & Lookup)
+  | { type: "status"; call_id: string; status: OrgStatus; reason: string | null; history: Call["status_history"] }
+  | { type: "consent"; call_id: string; agreed: boolean }
+  | { type: "forms_changed"; call_id: string; form_id: string };
 
 export type Calls = Record<string, Call>;
 
@@ -124,11 +143,24 @@ export function applyEvent(calls: Calls, ev: BoloEvent): Calls {
     delete rest[ev.call_id];
     return rest;
   }
-  if (["active_form", "public_url", "missed_call", "knowledge", "opening_alerts"].includes(ev.type)) return calls;
+  if (["active_form", "public_url", "missed_call", "knowledge", "opening_alerts", "forms_changed"].includes(ev.type))
+    return calls;
   const c = calls[ev.call_id];
   if (!c) return calls; // unknown call: caller should fetch its snapshot
   const next: Call = { ...c };
   switch (ev.type) {
+    case "status":
+      next.org_status = ev.status;
+      next.org_status_reason = ev.reason;
+      next.status_history = ev.history ?? next.status_history;
+      break;
+    case "consent":
+      if (ev.agreed) next.consent_at = Date.now() / 1000;
+      else {
+        next.status = "declined";
+        next.transcript = [];
+      }
+      break;
     case "transcript": {
       const t = [...c.transcript];
       t[ev.index] = ev.line;
@@ -221,20 +253,57 @@ export function applyEvent(calls: Calls, ev: BoloEvent): Calls {
   return { ...calls, [ev.call_id]: next };
 }
 
+/** Bearer header for the signed-in user (staff or applicant), read from localStorage. */
+export function tokenHeader(): Record<string, string> {
+  if (typeof window === "undefined") return {};
+  try {
+    const s = JSON.parse(window.localStorage.getItem("bolo.session") ?? "null");
+    return s?.token ? { Authorization: `Bearer ${s.token}` } : {};
+  } catch {
+    return {};
+  }
+}
+
+/** WebSocket URL with the sign-in token (the backend filters events to the staff member's organisation). */
+export function wsUrl(path = "/ws"): string {
+  const h = tokenHeader().Authorization;
+  const base = API_URL.replace(/^http/, "ws") + path;
+  return h ? `${base}?token=${encodeURIComponent(h.slice(7))}` : base;
+}
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const r = await fetch(API_URL + path, {
     ...init,
-    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+    headers: { "Content-Type": "application/json", ...tokenHeader(), ...(init?.headers ?? {}) },
   });
-  if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
+  if (!r.ok) throw new ApiError(r.status, `${r.status} ${await r.text()}`);
   return r.json() as Promise<T>;
+}
+
+/** Open a staff-only file (PDF) in a new tab: fetched with the sign-in token, shown from a blob URL. */
+export async function openAuthed(path: string) {
+  const win = window.open("", "_blank");
+  const r = await fetch(API_URL + path, { headers: tokenHeader() });
+  if (!r.ok) {
+    win?.close();
+    return;
+  }
+  const url = URL.createObjectURL(await r.blob());
+  if (win) win.location.href = url;
+  else window.open(url, "_blank");
 }
 
 /** POST and read a streamed text reply (used by the "type as caller" box). */
 export async function streamText(path: string, body: unknown, onChunk: (s: string) => void) {
   const r = await fetch(API_URL + path, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...tokenHeader() },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!r.ok || !r.body) throw new Error(`${r.status}`);

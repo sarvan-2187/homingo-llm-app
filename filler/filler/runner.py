@@ -85,3 +85,17 @@ class Runner:
         elif kind == "submitted":
             self.filler.target = await self._target(self.form_id) or self.filler.target  # latest allow-submit switch
             await self.filler.submit()
+
+
+async def sign_in(api) -> str | None:
+    """Staff token for the live event stream. Defaults to the demo super-admin (demo-only credentials);
+    set BOLO_FILLER_EMAIL / BOLO_FILLER_PASSWORD for a real deployment. None when sign-in is off or fails."""
+    import os
+
+    try:
+        r = await api.post("/api/auth/staff/login", json={
+            "email": os.getenv("BOLO_FILLER_EMAIL", "super@bolo.demo"),
+            "password": os.getenv("BOLO_FILLER_PASSWORD", "bolo-demo")})
+        return r.json().get("token") if r.status_code == 200 else None
+    except Exception:  # noqa: BLE001 - backend down: the connect loop retries
+        return None

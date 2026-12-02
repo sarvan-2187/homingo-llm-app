@@ -42,7 +42,7 @@ Open `http://<laptop1-ip>:3000/backstage` full screen.
 ## The phone
 
 Free, no SIM: Linphone or Zoiper on the same Wi-Fi, SIP account user `6001`, password from
-`voice/asterisk/config/pjsip.conf`, domain = the Asterisk machine's IP. Dial `100`.
+`voice/asterisk/config/pjsip.conf`, domain = the Asterisk machine's IP. Dial `9595`.
 Backup: the browser call at `http://localhost:7860/client/` on Laptop 1.
 
 ## Script (about 5 minutes)

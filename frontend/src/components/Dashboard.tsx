@@ -1,14 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import LineSettings from "./LineSettings";
 import { QRCodeSVG } from "qrcode.react";
 import {
   BadgeCheck,
   BellRing,
   BookOpen,
   Globe,
-  Link2,
-  Radar,
   CircleHelp,
   Hammer,
   Turtle,
@@ -37,11 +38,21 @@ import {
   TriangleAlert,
   UserRound,
   Keyboard,
+  Settings2,
+  LogOut,
+  Ban,
+  ClipboardCheck,
 } from "lucide-react";
+import { isStaff, logout, useSession, type Session } from "@/lib/auth";
 import {
   API_URL,
-  WS_URL,
+  ApiError,
+  ORG_STATUSES,
   api,
+  openAuthed,
+  tokenHeader,
+  wsUrl,
+  type OrgStatus,
   applyEvent,
   langName,
   streamText,
@@ -55,7 +66,7 @@ const PHONE = process.env.NEXT_PUBLIC_BOLO_PHONE ?? "";
 const VOICE_URL = process.env.NEXT_PUBLIC_BOLO_VOICE_URL ?? "http://localhost:7860";
 
 // ---------------------------------------------------------------- data hook
-function useCalls() {
+function useCalls(enabled: boolean, onUnauthorised: () => void) {
   const [calls, setCalls] = useState<Calls>({});
   const [connected, setConnected] = useState(false);
   const [missed, setMissed] = useState<{ number: string; at: number; scheduled: boolean; reason?: string } | null>(
@@ -72,15 +83,16 @@ function useCalls() {
   }, []);
 
   useEffect(() => {
+    if (!enabled) return;
     api<Call[]>("/api/calls")
       .then((list) => setCalls(Object.fromEntries(list.map((c) => [c.id, c]))))
-      .catch(() => {});
+      .catch((e) => e instanceof ApiError && e.status === 401 && onUnauthorised());
 
     let ws: WebSocket | null = null;
     let retry: ReturnType<typeof setTimeout>;
     let stopped = false;
     const connect = () => {
-      ws = new WebSocket(WS_URL);
+      ws = new WebSocket(wsUrl());
       ws.onopen = () => setConnected(true);
       ws.onclose = () => {
         setConnected(false);
@@ -107,18 +119,29 @@ function useCalls() {
       clearTimeout(retry);
       ws?.close();
     };
-  }, [fetchCall]);
+  }, [fetchCall, enabled, onUnauthorised]);
 
   return { calls, connected, missed };
 }
 
 // ---------------------------------------------------------------- page
 export default function Dashboard() {
-  const { calls, connected, missed } = useCalls();
+  const session = useSession();
+  const router = useRouter();
+  const staff = isStaff(session);
+  const toLogin = useCallback(() => {
+    logout();
+    router.replace("/login?tab=org&next=/dashboard");
+  }, [router]);
+  useEffect(() => {
+    if (session === null || (session && !staff)) router.replace("/login?tab=org&next=/dashboard");
+  }, [session, staff, router]);
+  const { calls, connected, missed } = useCalls(staff, toLogin);
   const [selected, setSelected] = useState<string | null>(null);
   const [follow, setFollow] = useState(true);
   const [judge, setJudge] = useState(false);
   const [grid, setGrid] = useState(false);
+  const [settings, setSettings] = useState(false);
 
   // Esc or leaving browser fullscreen exits judge mode.
   useEffect(() => {
@@ -148,19 +171,27 @@ export default function Dashboard() {
   const shown = follow ? followed : selected;
   const call = shown ? calls[shown] : undefined;
 
+  if (!staff || !session) return null;
   if (judge) return <JudgeView call={call} />;
 
   return (
     <div className="flex h-screen flex-col bg-stone-50 text-stone-900">
-      <TopBar connected={connected} onJudge={enterJudge} />
+      <TopBar
+        session={session}
+        connected={connected}
+        onJudge={enterJudge}
+        settings={settings}
+        onSettings={() => setSettings((v) => !v)}
+      />
+      <LineSettings open={settings} onClose={() => setSettings(false)} superadmin={session.kind === "superadmin"} />
       {missed && (
         <MissedCallBanner number={missed.number} scheduled={missed.scheduled} reason={missed.reason} key={missed.at} />
       )}
-      <div className="flex min-h-0 flex-1">
-        <aside className="flex w-72 shrink-0 flex-col border-r border-stone-200 bg-white">
-          <div className="flex items-center justify-between px-4 py-3">
+      <div className="flex min-h-0 flex-1 gap-4 p-4">
+        <aside className="flex w-72 shrink-0 flex-col">
+          <div className="flex items-center justify-between px-1 pb-2">
             <div className="flex items-center gap-2">
-              <h2 className="text-sm font-semibold uppercase tracking-wide text-stone-500">Calls</h2>
+              <h2 className="text-xs font-semibold uppercase tracking-wide text-stone-500">Calls</h2>
               <button
                 onClick={() => setGrid((g) => !g)}
                 title="Supervisor view: all live calls"
@@ -174,47 +205,34 @@ export default function Dashboard() {
               Follow live
             </label>
           </div>
-          <FormPicker />
-          <OlostepPanel />
           <StartTextCall
             onStarted={(id) => {
               setFollow(false);
               setSelected(id);
             }}
           />
-          <ul className="min-h-0 flex-1 overflow-y-auto">
+          <ul className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
             {sorted.map((c) => (
               <li key={c.id} className="group relative">
                 <DeleteCallButton id={c.id} />
-                <button
-                  onClick={() => {
+                <CallCard
+                  call={c}
+                  selected={c.id === shown}
+                  onOpen={() => {
                     setFollow(false);
                     setSelected(c.id);
                   }}
-                  className={`w-full border-l-4 px-4 py-3 text-left hover:bg-stone-50 ${
-                    c.id === shown ? "border-orange-600 bg-orange-50" : "border-transparent"
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono text-sm">{c.id}</span>
-                    <StatusPill status={c.status} />
-                  </div>
-                  <div className="mt-1 text-xs text-stone-500">
-                    {c.form_title} · {langName(c.language)} · {c.channel}
-                  </div>
-                  <div className="mt-0.5 text-xs text-stone-400">
-                    {new Date(c.started_at * 1000).toLocaleTimeString()} ·{" "}
-                    {c.fields.filter((f) => f.confirmed).length}/{c.fields.length} confirmed
-                  </div>
-                </button>
+                />
               </li>
             ))}
             {sorted.length === 0 && (
-              <li className="px-4 py-6 text-sm text-stone-400">No calls yet. Call the number to start.</li>
+              <li className="rounded-xl border border-dashed border-stone-300 px-4 py-6 text-sm text-stone-500">
+                No calls yet. Call the number to start.
+              </li>
             )}
           </ul>
         </aside>
-        <main className="min-w-0 flex-1 overflow-hidden">
+        <main className="min-w-0 flex-1 overflow-hidden rounded-2xl">
           {grid ? (
             <SupervisorGrid
               calls={sorted}
@@ -236,50 +254,193 @@ export default function Dashboard() {
 }
 
 // ---------------------------------------------------------------- pieces
-function TopBar({ connected, onJudge }: { connected: boolean; onJudge: () => void }) {
+function AccountMenu({ label, email, onSignOut }: { label: string; email: string | null; onSignOut: () => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="relative shrink-0">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="inline-flex items-center gap-2 rounded-full border border-stone-300 py-1 pl-1 pr-3 font-semibold hover:bg-stone-100"
+      >
+        <span className="grid h-6 w-6 place-items-center rounded-full bg-teal-700 text-xs text-white">
+          {label.slice(0, 1).toUpperCase()}
+        </span>
+        <span className="max-w-[9rem] truncate">{label}</span>
+      </button>
+      {open ? (
+        <>
+          <button aria-label="Close menu" className="fixed inset-0 z-40 cursor-default" onClick={() => setOpen(false)} />
+          <div className="absolute right-0 z-50 mt-2 w-56 rounded-xl border border-stone-200 bg-white p-1.5 shadow-xl">
+            <div className="px-2.5 py-2 text-xs text-stone-500">
+              Signed in as <span className="block truncate font-medium text-stone-800">{email ?? label}</span>
+            </div>
+            <button
+              onClick={onSignOut}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-sm font-medium text-stone-700 hover:bg-stone-100"
+            >
+              <LogOut size={15} /> Sign out
+            </button>
+          </div>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+function TopBar({
+  session,
+  connected,
+  onJudge,
+  settings,
+  onSettings,
+}: {
+  session: Session;
+  connected: boolean;
+  onJudge: () => void;
+  settings: boolean;
+  onSettings: () => void;
+}) {
+  const router = useRouter();
   const [publicUrl, setPublicUrl] = useState<string | null>(null);
+  const [line, setLine] = useState<{ title: string; lang: string } | null>(null);
   useEffect(() => {
     api<{ url: string }>("/api/public-url").then((r) => setPublicUrl(r.url)).catch(() => {});
   }, [connected]);
+  useEffect(() => {
+    const load = () =>
+      Promise.all([
+        api<{ form_id: string }>("/api/active-form"),
+        api<{ language: string }>("/api/active-language"),
+      ])
+        .then(async ([f, l]) => {
+          const title =
+            f.form_id === "__builder__"
+              ? "New form by voice"
+              : f.form_id === "__menu__"
+                ? "Menu: all organisations"
+                : (await api<{ title: string }>(`/api/forms/${f.form_id}`)).title;
+          setLine({ title, lang: l.language });
+        })
+        .catch(() => {});
+    load();
+    const id = setInterval(load, 8000);
+    return () => clearInterval(id);
+  }, [settings]);
+  const navLink = "rounded-lg px-3 py-1.5 text-stone-600 hover:bg-stone-100 hover:text-stone-900";
   return (
-    <header className="flex items-center justify-between border-b border-stone-200 bg-white px-6 py-3">
-      <div className="flex items-baseline gap-3">
-        <h1 className="text-2xl font-bold tracking-tight">
-          Bolo<span className="text-orange-600">.</span>
-        </h1>
-        <span className="text-sm text-stone-500">Any form becomes a phone call</span>
-        {publicUrl && (
-          <span title="Address phones use for ID photo links" className="inline-flex items-center gap-1 text-xs text-stone-400">
-            <ScanLine size={12} /> {publicUrl.replace(/^https?:\/\//, "")}
+    <header className="flex items-center gap-4 border-b border-stone-200 bg-white px-5 py-2.5">
+      <Link href="/" className="shrink-0 text-xl font-bold tracking-tight">
+        Bolo<span className="text-orange-600">.</span>
+      </Link>
+      <nav className="flex shrink-0 items-center gap-1 text-sm">
+        <span className="rounded-lg bg-stone-100 px-3 py-1.5 font-semibold text-stone-900">Live</span>
+        <Link href="/backstage" className={navLink}>
+          Backstage
+        </Link>
+        <Link href="/docs" className={navLink}>
+          Docs
+        </Link>
+      </nav>
+      <div className="ml-auto flex min-w-0 items-center gap-2 text-sm">
+        {line && (
+          <span
+            title={`${line.title} · ${line.lang === "ask" ? "Caller chooses" : langName(line.lang)}${publicUrl ? ` · ID photo links use ${publicUrl}` : ""}`}
+            className="inline-flex min-w-0 items-center gap-2 rounded-full bg-emerald-50 px-3 py-1.5 font-semibold text-emerald-800"
+          >
+            <span className={`h-2 w-2 shrink-0 rounded-full ${connected ? "bg-emerald-500" : "bg-red-500"}`} />
+            <span className="truncate">
+              {connected ? "Line open" : "Offline"} · {line.title}
+              <span className="font-normal text-emerald-700"> · {line.lang === "ask" ? "Caller chooses" : langName(line.lang)}</span>
+            </span>
           </span>
         )}
-      </div>
-      <div className="flex items-center gap-4 text-sm">
         {PHONE && (
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-orange-600 px-4 py-1.5 font-semibold text-white">
-            <PhoneCall size={16} /> Call {PHONE}
+          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-orange-600 px-3 py-1.5 font-semibold text-white">
+            <PhoneCall size={15} /> {PHONE}
           </span>
         )}
+        <button
+          onClick={onSettings}
+          aria-expanded={settings}
+          title="Line settings"
+          className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 font-medium ${
+            settings ? "border-stone-900 bg-stone-900 text-white" : "border-stone-300 hover:bg-stone-100"
+          }`}
+        >
+          <Settings2 size={15} /> <span className="hidden xl:inline">Settings</span>
+        </button>
         <a
           href={VOICE_URL}
           target="_blank"
           rel="noreferrer"
-          className="inline-flex items-center gap-1.5 rounded-full border border-stone-300 px-4 py-1.5 font-medium hover:bg-stone-100"
+          title="Talk in browser"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-stone-300 px-3 py-1.5 font-medium hover:bg-stone-100"
         >
-          <Mic size={16} /> Talk in browser
+          <Mic size={15} /> <span className="hidden xl:inline">Talk</span>
         </a>
         <button
           onClick={onJudge}
-          className="inline-flex items-center gap-1.5 rounded-full bg-stone-900 px-4 py-1.5 font-medium text-white hover:bg-stone-700"
+          title="Judge mode (full screen)"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-stone-900 px-3 py-1.5 font-semibold text-white hover:bg-stone-700"
         >
-          <Maximize2 size={16} /> Judge mode
+          <Maximize2 size={15} /> <span className="hidden lg:inline">Judge mode</span>
         </button>
-        <span className={`flex items-center gap-1.5 ${connected ? "text-emerald-700" : "text-red-600"}`}>
-          <span className={`h-2 w-2 rounded-full ${connected ? "bg-emerald-500" : "bg-red-500"}`} />
-          {connected ? "Live" : "Offline"}
-        </span>
+        <AccountMenu
+          label={session.kind === "superadmin" ? "Bolo super-admin" : (session.org_name ?? "Account")}
+          email={session.email ?? null}
+          onSignOut={async () => {
+            await logout();
+            router.push("/");
+          }}
+        />
       </div>
     </header>
+  );
+}
+
+function callerName(c: Call): string {
+  const name = c.fields.find((f) => f.id === "full_name" || /full name|^name$/i.test(f.label))?.value;
+  return name || c.caller || `Call ${c.id}`;
+}
+
+function CallCard({ call: c, selected, onOpen }: { call: Call; selected: boolean; onOpen: () => void }) {
+  const shown = c.fields.filter((f) => f.visible !== false);
+  const done = shown.filter((f) => f.confirmed).length;
+  const needsYou = c.status === "handoff" || (c.doc_check && Object.values(c.doc_check.result ?? {}).includes("mismatch"));
+  return (
+    <button
+      onClick={onOpen}
+      className={`w-full rounded-xl border bg-white px-3.5 py-3 text-left shadow-sm transition hover:border-stone-400 ${
+        selected ? "border-2 border-teal-700" : needsYou ? "border-orange-300 bg-orange-50" : "border-stone-200"
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2 text-sm">
+        <span className="truncate font-semibold">{callerName(c)}</span>
+        {c.status === "active" ? (
+          <span className="shrink-0 font-mono text-xs font-semibold text-teal-700">
+            live <CallTimer call={c} />
+          </span>
+        ) : (
+          <StatusPill status={c.status} />
+        )}
+      </div>
+      {c.status === "active" && (
+        <div className="mt-2 h-1.5 rounded-full bg-stone-200">
+          <div
+            className="h-1.5 rounded-full bg-teal-700 transition-all duration-500"
+            style={{ width: `${(100 * done) / Math.max(1, shown.length)}%` }}
+          />
+        </div>
+      )}
+      <div className={`mt-1.5 truncate text-xs ${needsYou ? "font-semibold text-orange-800" : "text-stone-500"}`}>
+        {needsYou
+          ? c.status === "handoff"
+            ? c.handoff_reason || "Needs an officer"
+            : "ID photo does not match"
+          : `${done} of ${shown.length} answered · ${c.form_title} · ${langName(c.language)}`}
+      </div>
+    </button>
   );
 }
 
@@ -290,6 +451,8 @@ function StatusPill({ status }: { status: Call["status"] }) {
     handoff: "bg-violet-100 text-violet-800",
     ended: "bg-stone-200 text-stone-600",
     resumed: "bg-sky-100 text-sky-800",
+    declined: "bg-stone-200 text-stone-600",
+    deleted: "bg-red-100 text-red-700",
   };
   return (
     <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${styles[status]}`}>
@@ -308,15 +471,46 @@ function Empty() {
   );
 }
 
-function LiveCall({ call }: { call: Call }) {
-  const done = call.fields.filter((f) => f.confirmed).length;
+function StatTile({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex items-center justify-between border-b border-stone-200 bg-white px-6 py-4">
-        <div>
+    <div className="min-w-[140px] flex-1 rounded-xl border border-stone-200 bg-white px-4 py-3">
+      <div className="text-xs text-stone-500">{label}</div>
+      <div className="mt-0.5 text-2xl font-bold tabular-nums">{children}</div>
+    </div>
+  );
+}
+
+function LiveCall({ call }: { call: Call }) {
+  const shownFields = call.fields.filter((f) => f.visible !== false);
+  const done = shownFields.filter((f) => f.confirmed).length;
+  const typed = call.typed ? Object.values(call.typed).filter((v) => v === "typed").length : null;
+  return (
+    <div className="flex h-full flex-col gap-3">
+      <div className="flex flex-wrap gap-3">
+        <StatTile label="Call time">
+          <span className="font-mono">
+            <CallTimer call={call} />
+          </span>
+        </StatTile>
+        <StatTile label="Confirmed">
+          {done}
+          <span className="text-base text-stone-400"> / {shownFields.length}</span>
+        </StatTile>
+        <StatTile label={typed !== null ? "Typed into the real form" : "Language"}>
+          {typed !== null ? typed : <span className="text-lg">{langName(call.language)}</span>}
+        </StatTile>
+        <StatTile label="AI in use">
+          <span className="block truncate text-base font-semibold" title={call.llm?.model}>
+            {call.llm ? call.llm.model.replace(/-latest$/, "") : "waiting"}
+            {call.llm?.failed && <span className="ml-1 text-xs font-semibold text-amber-700">fallback</span>}
+          </span>
+        </StatTile>
+      </div>
+      <div className="rounded-xl border border-stone-200 bg-white px-4 py-3">
           <div className="text-xs uppercase tracking-wide text-stone-500">{call.form_title}</div>
-          <div className="mt-0.5 flex items-center gap-3">
-            <span className="font-mono text-lg font-semibold">Call {call.id}</span>
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            <span className="text-lg font-semibold">{callerName(call)}</span>
+            <span className="font-mono text-xs text-stone-400">{call.id}</span>
             <StatusPill status={call.status} />
             <LanguageBadge language={call.language} ended={call.status !== "active"} />
             {call.org_sources?.length ? (
@@ -379,42 +573,19 @@ function LiveCall({ call }: { call: Call }) {
                 <RotateCcw size={13} /> Resumed from {call.resumed_from}
               </span>
             )}
-            {call.llm && (
-              <span
-                title={call.llm.failed ? `Switched from ${call.llm.failed}` : call.llm.model}
-                className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-2.5 py-0.5 text-xs font-semibold text-stone-700"
-              >
-                <Cpu size={13} /> {call.llm.provider}
-                {call.llm.failed && <span className="text-amber-700"> (fallback)</span>}
-              </span>
-            )}
           </div>
-        </div>
-        <div className="flex items-center gap-8 text-right">
-          <div>
-            <div className="text-3xl font-bold tabular-nums">
-              <CallTimer call={call} />
-            </div>
-            <div className="text-xs text-stone-500">call time</div>
-          </div>
-          <div>
-          <div className="text-3xl font-bold tabular-nums">
-            {done}
-            <span className="text-stone-400">/{call.fields.length}</span>
-          </div>
-          <div className="text-xs text-stone-500">fields confirmed</div>
-          </div>
+        <div className="mt-2 h-1.5 rounded-full bg-stone-200">
+          <div
+            className="h-1.5 rounded-full bg-teal-700 transition-all duration-500"
+            style={{ width: `${(100 * done) / Math.max(1, shownFields.length)}%` }}
+          />
         </div>
       </div>
-      <div className="h-1.5 bg-stone-200">
-        <div
-          className="h-full bg-emerald-500 transition-all duration-500"
-          style={{ width: `${(100 * done) / Math.max(1, call.fields.length)}%` }}
-        />
-      </div>
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-0 lg:grid-cols-2">
-        <Transcript call={call} />
-        <div className="flex min-h-0 flex-col overflow-y-auto border-l border-stone-200 bg-white">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white">
+          <Transcript call={call} />
+        </div>
+        <div className="flex min-h-0 flex-col overflow-y-auto rounded-2xl border border-stone-200 bg-white lg:w-[380px] lg:shrink-0">
           {call.form_id === "__builder__" ? (
             <BuilderPanel call={call} />
           ) : (
@@ -448,18 +619,24 @@ function Transcript({ call }: { call: Call }) {
               </div>
             </div>
           ) : (
-          <div key={i} className={`flex ${l.role === "caller" ? "justify-start" : "justify-end"}`}>
+          <div key={i} className={`flex ${l.role === "caller" ? "justify-end" : "justify-start"}`}>
             <div
-              className={`max-w-[85%] rounded-2xl px-4 py-2.5 shadow-sm ${
-                l.role === "caller" ? "bg-white" : "bg-orange-600 text-white"
+              className={`max-w-[80%] px-4 py-2.5 ${
+                l.role === "caller"
+                  ? "rounded-2xl rounded-br-md bg-orange-50 ring-1 ring-orange-100"
+                  : "rounded-2xl rounded-bl-md bg-teal-50 ring-1 ring-teal-100"
               }`}
             >
-              <div className="text-[11px] font-semibold uppercase opacity-60">
+              <div
+                className={`text-[11px] font-semibold uppercase ${
+                  l.role === "caller" ? "text-orange-700" : "text-teal-700"
+                }`}
+              >
                 {l.role === "caller" ? "Caller" : "Bolo"}
               </div>
               <div className="text-lg leading-snug">{l.text}</div>
               {l.english && l.english !== l.text && (
-                <div className={`mt-1 text-sm italic ${l.role === "caller" ? "text-stone-500" : "text-orange-100"}`}>
+                <div className="mt-1 text-sm text-stone-500">
                   {l.english}
                 </div>
               )}
@@ -580,15 +757,28 @@ function Outcome({ call }: { call: Call }) {
             <div className="mt-1">{call.receipt.body}</div>
           </div>
         )}
-        <a
+        <button
           className="mt-3 inline-block text-sm font-semibold text-emerald-800 underline"
-          href={`${API_URL}/api/calls/${call.id}/pdf`}
-          target="_blank"
-          rel="noreferrer"
+          onClick={() => openAuthed(`/api/calls/${call.id}/pdf`)}
         >
           <FileText size={14} className="mr-1 inline" />
           Open filled PDF
-        </a>
+        </button>
+        <StatusControl call={call} />
+      </div>
+    );
+  }
+  if (call.status === "declined" || call.status === "deleted") {
+    return (
+      <div className="m-6 mb-0 rounded-xl border border-stone-300 bg-stone-100 p-4 text-sm text-stone-700">
+        <div className="inline-flex items-center gap-1.5 font-semibold">
+          <Ban size={16} /> {call.status === "declined" ? "Caller declined" : "Deleted at the applicant's request"}
+        </div>
+        <p className="mt-1">
+          {call.status === "declined"
+            ? "The caller did not agree to share their answers, so nothing from this call was kept."
+            : `Answers, PDF and receipt were removed${call.deleted_at ? ` on ${new Date(call.deleted_at * 1000).toLocaleString()}` : ""}. Only this note remains.`}
+        </p>
       </div>
     );
   }
@@ -606,6 +796,85 @@ function Outcome({ call }: { call: Call }) {
     return <div className="m-6 mb-0 rounded-xl bg-red-50 p-3 text-sm text-red-700">{call.error}</div>;
   }
   return null;
+}
+
+function StatusControl({ call }: { call: Call }) {
+  const [reason, setReason] = useState("");
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState<OrgStatus | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const current: OrgStatus = call.org_status ?? "received";
+
+  async function set(status: OrgStatus, why?: string) {
+    setBusy(status);
+    setNote(null);
+    try {
+      const r = await api<{ sms: { sent?: boolean; reason?: string } }>(`/api/calls/${call.id}/status`, {
+        method: "PUT",
+        body: JSON.stringify({ status, reason: why || null }),
+      });
+      setNote(r.sms?.sent ? "SMS sent to the applicant." : `SMS not sent (${r.sms?.reason ?? "no channel"}): shown on their page.`);
+      setAsking(false);
+      setReason("");
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "Could not save");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div className="mt-4 border-t border-emerald-200 pt-3">
+      <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-emerald-900">
+        <ClipboardCheck size={14} /> Application status
+      </div>
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {ORG_STATUSES.map((s) => (
+          <button
+            key={s.id}
+            disabled={busy !== null}
+            onClick={() => (s.id === "needs_document" ? setAsking(true) : set(s.id))}
+            className={`rounded-full px-3 py-1 text-xs font-semibold ${
+              current === s.id ? "bg-emerald-800 text-white" : "bg-white text-stone-700 ring-1 ring-stone-300 hover:bg-stone-50"
+            }`}
+          >
+            {s.label}
+          </button>
+        ))}
+      </div>
+      {asking ? (
+        <form
+          className="mt-2 flex gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (reason.trim()) set("needs_document", reason.trim());
+          }}
+        >
+          <input
+            autoFocus
+            value={reason}
+            maxLength={40}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="Which document? e.g. Class 12 marksheet"
+            className="min-w-0 flex-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-sm"
+          />
+          <button className="rounded-lg bg-emerald-800 px-3 py-1.5 text-sm font-semibold text-white">Send</button>
+        </form>
+      ) : null}
+      {note ? <p className="mt-2 text-xs text-stone-600">{note}</p> : null}
+      {call.status_history?.length ? (
+        <ul className="mt-2 space-y-0.5 text-xs text-stone-500">
+          {[...call.status_history].reverse().map((h) => (
+            <li key={h.at}>
+              {new Date(h.at * 1000).toLocaleString()} · {ORG_STATUSES.find((s) => s.id === h.status)?.label ?? h.status}
+              {h.reason ? ` (${h.reason})` : ""} · {h.by ?? "staff"}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <p className="mt-2 text-[11px] text-stone-500">The applicant gets an SMS in their language, with &quot;Bolo never asks for money or OTPs&quot;.</p>
+    </div>
+  );
 }
 
 // ---------------------------------------------------------------- text test mode
@@ -833,7 +1102,7 @@ function DeleteCallButton({ id }: { id: string }) {
       onClick={async (e) => {
         e.stopPropagation();
         if (!armed) return setArmed(true);
-        await fetch(`${API_URL}/api/calls/${id}`, { method: "DELETE" });
+        await fetch(`${API_URL}/api/calls/${id}`, { method: "DELETE", headers: tokenHeader() });
       }}
       className={`absolute bottom-2 right-3 z-10 inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium transition ${
         armed
@@ -843,108 +1112,6 @@ function DeleteCallButton({ id }: { id: string }) {
     >
       <Trash2 size={14} /> {armed ? "Confirm" : ""}
     </button>
-  );
-}
-
-type FormInfo = {
-  form_id: string;
-  title: string;
-  organisation: string;
-  category: string;
-  brand: { name: string; color: string; tagline: string };
-  fields: number;
-  active: boolean;
-};
-
-function FormPicker() {
-  const [forms, setForms] = useState<FormInfo[]>([]);
-  const [activeId, setActiveId] = useState("");
-  const load = useCallback(() => {
-    api<FormInfo[]>("/api/forms").then(setForms).catch(() => {});
-    api<{ form_id: string }>("/api/active-form").then((r) => setActiveId(r.form_id)).catch(() => {});
-  }, []);
-  useEffect(load, [load]);
-  const active = forms.find((f) => f.form_id === activeId);
-  return (
-    <div className="mx-4 mb-3 rounded-lg border border-stone-200 p-3">
-      <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wide text-stone-500">
-        <span className="inline-flex items-center gap-1">
-          <PhoneCall size={12} /> Phone line form
-        </span>
-        {active && (
-          <a
-            href={`${API_URL}/api/forms/${active.form_id}/pdf`}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 normal-case text-stone-500 hover:text-stone-900"
-          >
-            <FileText size={12} /> Template
-          </a>
-        )}
-      </div>
-      <select
-        value={activeId}
-        onChange={async (e) => {
-          await api("/api/active-form", { method: "PUT", body: JSON.stringify({ form_id: e.target.value }) });
-          load();
-        }}
-        className="w-full rounded-md border border-stone-300 bg-white px-2 py-1.5 text-sm"
-      >
-        {forms.map((f) => (
-          <option key={f.form_id} value={f.form_id}>
-            {f.brand.name} · {f.title}
-          </option>
-        ))}
-        <option value="__builder__">New form by voice (builder)</option>
-      </select>
-      {active && (
-        <div className="mt-1.5 flex items-center gap-1.5 text-xs text-stone-500">
-          <span className="h-2.5 w-2.5 rounded-full" style={{ background: active.brand.color }} />
-          {active.category} · {active.fields} questions
-        </div>
-      )}
-      <LanguagePicker />
-    </div>
-  );
-}
-
-const LINE_LANGUAGES: [string, string][] = [
-  ["ask", "Caller chooses (Hindi / Tamil / English)"],
-  ["hi", "Hindi"],
-  ["ta", "Tamil"],
-  ["te", "Telugu"],
-  ["ml", "Malayalam"],
-  ["en", "English"],
-];
-
-function LanguagePicker() {
-  const [lang, setLang] = useState("");
-  useEffect(() => {
-    api<{ language: string }>("/api/active-language").then((r) => setLang(r.language)).catch(() => {});
-  }, []);
-  return (
-    <label className="mt-2 block">
-      <span className="mb-1 inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-stone-500">
-        <Languages size={12} /> Greeting language
-      </span>
-      <select
-        value={lang}
-        onChange={async (e) => {
-          const r = await api<{ language: string }>("/api/active-language", {
-            method: "PUT",
-            body: JSON.stringify({ language: e.target.value }),
-          });
-          setLang(r.language);
-        }}
-        className="w-full rounded-md border border-stone-300 bg-white px-2 py-1.5 text-sm"
-      >
-        {LINE_LANGUAGES.map(([v, label]) => (
-          <option key={v} value={v}>
-            {label}
-          </option>
-        ))}
-      </select>
-    </label>
   );
 }
 
@@ -1140,183 +1307,6 @@ function MissedCallBanner({ number, scheduled, reason }: { number: string; sched
     >
       <PhoneIncoming size={16} /> Missed call from {number}.{" "}
       {scheduled ? "Calling back now, free for the caller." : `Not calling back: ${reason ?? "unknown reason"}`}
-    </div>
-  );
-}
-
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-
-type OlostepStatus = {
-  configured: boolean;
-  credits_used: number;
-  requests_made: number;
-  keys: number;
-  keys_usable: number;
-  active_key: number;
-};
-
-function OlostepPanel() {
-  const [status, setStatus] = useState<OlostepStatus | null>(null);
-  const [activeId, setActiveId] = useState("");
-  const [kbInfo, setKbInfo] = useState<{ pages: number; passages: number } | null>(null);
-  const [url, setUrl] = useState("");
-  const [watchUrl, setWatchUrl] = useState("");
-  const [msg, setMsg] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [target, setTarget] = useState<{ kind: string; allow_submit: boolean } | null>(null);
-
-  const refresh = useCallback(() => {
-    api<OlostepStatus>("/api/olostep").then(setStatus).catch(() => {});
-    api<{ form_id: string }>("/api/active-form")
-      .then((a) => {
-        setActiveId(a.form_id);
-        if (!a.form_id.startsWith("__"))
-          api<{ target?: { kind: string; allow_submit: boolean } | null }>(`/api/forms/${a.form_id}`)
-            .then((f) => setTarget(f.target ?? null))
-            .catch(() => setTarget(null));
-        if (!a.form_id.startsWith("__"))
-          api<{ pages: number; passages: number }>(`/api/forms/${a.form_id}/knowledge`).then(setKbInfo);
-      })
-      .catch(() => {});
-  }, []);
-  useEffect(refresh, [refresh]);
-
-  const run = async (label: string, fn: () => Promise<string>) => {
-    setBusy(true);
-    setMsg(`${label}...`);
-    try {
-      setMsg(await fn());
-    } catch (e) {
-      setMsg(String(e).replace(/^Error: \d+ /, "").slice(0, 160));
-    } finally {
-      setBusy(false);
-      refresh();
-    }
-  };
-
-  return (
-    <div className="mx-4 mb-3 rounded-lg border border-teal-200 bg-teal-50/40 p-3 text-sm">
-      <div className="mb-2 flex items-center justify-between">
-        <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-teal-800">
-          <Globe size={12} /> Olostep
-        </span>
-        <span className="text-[11px] text-stone-500">
-          {status?.configured
-            ? `${status.requests_made} requests · key ${status.active_key} of ${status.keys}` +
-              (status.keys_usable < status.keys ? ` (${status.keys - status.keys_usable} spent)` : "")
-            : "API key missing"}
-        </span>
-      </div>
-      <form
-        className="flex gap-1"
-        onSubmit={(e) => {
-          e.preventDefault();
-          run("Reading the page", async () => {
-            const r = await api<{ title: string; fields: string[]; typing?: boolean; skipped?: string[] }>(
-              "/api/forms/from-url",
-              { method: "POST", body: JSON.stringify({ url }) },
-            );
-            setUrl("");
-            if (r.typing)
-              return (
-                `Phone line ready: ${r.title} (${r.fields.length} questions). Answers will be typed into the real form` +
-                (r.skipped?.length ? `; left for the applicant: ${r.skipped.join(", ")}` : "") +
-                ". Submit is off."
-              );
-            return `Phone line ready: ${r.title} (${r.fields.length} questions)`;
-          });
-        }}
-      >
-        <input
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          placeholder="Paste a Tally / Google form or careers page"
-          className="min-w-0 flex-1 rounded-md border border-stone-300 bg-white px-2 py-1 text-xs"
-        />
-        <button
-          disabled={busy || !url}
-          title="Create a phone form from this page"
-          className="inline-flex items-center gap-1 rounded-md bg-teal-700 px-2 py-1 text-xs font-medium text-white disabled:opacity-50"
-        >
-          <Link2 size={12} /> Create
-        </button>
-      </form>
-      {target ? (
-        <label className="mt-2 flex items-center gap-2 text-xs text-stone-600">
-          <input
-            type="checkbox"
-            checked={target.allow_submit}
-            onChange={(e) =>
-              run("Saving", async () => {
-                await api(`/api/forms/${activeId}/target`, {
-                  method: "PUT",
-                  body: JSON.stringify({ allow_submit: e.target.checked }),
-                });
-                return e.target.checked
-                  ? "Bolo will press Submit on this form at the end of a call."
-                  : "Submit is off: Bolo fills the form and stops.";
-              })
-            }
-          />
-          <Keyboard size={12} /> Live typing into the {target.kind === "google" ? "Google" : "Tally"} form. Let Bolo
-          press Submit (only forms you own)
-        </label>
-      ) : null}
-      <div className="mt-1 text-[10px] text-stone-400">Only use pages your organisation owns or may use.</div>
-      {activeId && !activeId.startsWith("__") && (
-        <div className="mt-2 flex items-center justify-between gap-2">
-          <span className="text-xs text-stone-600">
-            <BookOpen size={12} className="mr-1 inline" />
-            {kbInfo?.pages ? `${plural(kbInfo.pages, "page")}, ${plural(kbInfo.passages, "fact")}` : "No website knowledge"}
-          </span>
-          <button
-            disabled={busy}
-            onClick={() =>
-              run("Learning from website", async () => {
-                const r = await api<{ pages: number; passages: number }>(`/api/forms/${activeId}/learn`, {
-                  method: "POST",
-                  body: JSON.stringify(url ? { urls: [url] } : {}),
-                });
-                return `Learned ${plural(r.passages, "fact")} from ${plural(r.pages, "page")}`;
-              })
-            }
-            className="rounded-md border border-teal-300 px-2 py-0.5 text-xs text-teal-800 hover:bg-teal-100 disabled:opacity-50"
-          >
-            Learn
-          </button>
-        </div>
-      )}
-      {activeId && !activeId.startsWith("__") && (
-        <form
-          className="mt-2 flex gap-1"
-          onSubmit={(e) => {
-            e.preventDefault();
-            run("Checking openings", async () => {
-              if (watchUrl)
-                await api(`/api/forms/${activeId}/watch`, { method: "PUT", body: JSON.stringify({ url: watchUrl }) });
-              const r = await api<{ new: number; alerts: number }>(`/api/forms/${activeId}/watch/check`, {
-                method: "POST",
-              });
-              return `${r.new} new openings, ${r.alerts} applicants alerted`;
-            });
-          }}
-        >
-          <input
-            value={watchUrl}
-            onChange={(e) => setWatchUrl(e.target.value)}
-            placeholder="Openings page to watch (optional)"
-            className="min-w-0 flex-1 rounded-md border border-stone-300 bg-white px-2 py-1 text-xs"
-          />
-          <button
-            disabled={busy}
-            title="Check for new openings now"
-            className="inline-flex items-center gap-1 rounded-md border border-teal-300 px-2 py-1 text-xs text-teal-800 hover:bg-teal-100 disabled:opacity-50"
-          >
-            <Radar size={12} /> Check
-          </button>
-        </form>
-      )}
-      {msg && <div className="mt-2 text-xs text-stone-700">{msg}</div>}
     </div>
   );
 }

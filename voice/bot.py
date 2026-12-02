@@ -8,8 +8,8 @@ Run:
   Phone via Asterisk (Linux):    uv run bot.py -t sip -d        (env SIP_USER/SIP_PASS/SIP_DOMAIN)
 
 Engines are picked from env (see .env.example):
-  STT_ENGINE = whisper (faster-whisper, CUDA) | mlx (Apple Silicon) | sarvam (hosted fallback)
-  TTS_ENGINE = piper (local) | sarvam (hosted, best for Indian languages)
+  STT_ENGINE = whisper (faster-whisper, CUDA) | mlx (Apple Silicon) | groq (hosted Whisper, fast) | sarvam
+  TTS_ENGINE = piper (local) | sarvam (hosted, Indian) | azure (Microsoft, key) | edge (same voices, no key)
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from dotenv import load_dotenv
 from loguru import logger
 
 from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.audio.vad.vad_analyzer import VADParams
 from pipecat.frames.frames import EndFrame, LLMRunFrame
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
@@ -66,12 +67,41 @@ PIPER_VOICES: dict[str, str] = {
 SARVAM_LANGS = {"hi", "ta", "te", "kn", "ml", "bn", "gu", "mr", "pa", "od", "en"}
 
 
+# Microsoft Azure neural voices: Indian, male (TTS_ENGINE=azure). Override with AZURE_VOICES='{"hi": "..."}'.
+AZURE_VOICES: dict[str, str] = {
+    "en": "en-IN-PrabhatNeural",
+    "hi": "hi-IN-MadhurNeural",
+    "ta": "ta-IN-ValluvarNeural",
+    "te": "te-IN-MohanNeural",
+    "kn": "kn-IN-GaganNeural",
+    "ml": "ml-IN-MidhunNeural",
+    "mr": "mr-IN-ManoharNeural",
+    "bn": "bn-IN-BashkarNeural",
+    "gu": "gu-IN-NiranjanNeural",
+    **json.loads(os.getenv("AZURE_VOICES", "{}")),
+}
+
+
+def azure_switch_settings(code: str):
+    """Voice and locale for a caller's language, or None if Azure has no Indian voice for it."""
+    from pipecat.services.azure.tts import AzureTTSService
+
+    lang = code.split("-")[0].lower()
+    voice = AZURE_VOICES.get(lang)
+    return AzureTTSService.Settings(voice=voice, language=f"{lang}-IN") if voice else None
+
+
 def _lang(code: str) -> str:
     return code.split("-")[0].lower()
 
 
 # ---------------- STT ----------------
 def make_stt():
+    if STT_ENGINE == "groq":  # hosted Whisper: fast, and no model in this machine's memory
+        from pipecat.services.groq.stt import GroqSTTService
+
+        return GroqSTTService(api_key=os.environ["GROQ_API_KEY"], settings=GroqSTTService.Settings(
+            model=os.getenv("GROQ_STT_MODEL", "whisper-large-v3-turbo")))
     if STT_ENGINE == "sarvam":
         from pipecat.services.sarvam.stt import SarvamSTTService
 
@@ -99,6 +129,19 @@ def make_stt():
 
 # ---------------- TTS ----------------
 def make_tts():
+    if TTS_ENGINE == "edge":  # same Microsoft Indian voices, free, no key (unofficial endpoint)
+        from edge_voice import EdgeTTS
+
+        return EdgeTTS(voices=AZURE_VOICES, default_language=_lang(DEFAULT_LANG))
+    if TTS_ENGINE == "azure":
+        from pipecat.services.azure.tts import AzureTTSService
+
+        lang = _lang(DEFAULT_LANG) if _lang(DEFAULT_LANG) in AZURE_VOICES else "hi"
+        return AzureTTSService(
+            api_key=os.environ["AZURE_SPEECH_KEY"],
+            region=os.environ["AZURE_SPEECH_REGION"],
+            settings=AzureTTSService.Settings(voice=AZURE_VOICES[lang], language=f"{lang}-IN"),
+        )
     if TTS_ENGINE == "sarvam":
         from pipecat.services.sarvam.tts import SarvamTTSService
 
@@ -115,6 +158,12 @@ def make_tts():
 
 def pace_settings_for(pace: str):
     """Slower speech in simple mode (confused caller)."""
+    if TTS_ENGINE == "edge":
+        return None  # EdgeTTS.rate is set directly; it has no runtime settings to update
+    if TTS_ENGINE == "azure":
+        from pipecat.services.azure.tts import AzureTTSService
+
+        return AzureTTSService.Settings(rate="0.85" if pace == "simple" else "1.0")
     if TTS_ENGINE == "sarvam":
         from pipecat.services.sarvam.tts import SarvamTTSService
 
@@ -131,6 +180,8 @@ def make_language_switcher(stt, tts):
         lang = _lang(code)
         if hasattr(stt, "set_language_hint"):
             stt.set_language_hint(lang)  # used when Whisper mis-detects (e.g. Hindi heard as Urdu)
+        if TTS_ENGINE == "azure":
+            return azure_switch_settings(lang)
         if TTS_ENGINE == "sarvam":
             from pipecat.services.sarvam.tts import SarvamTTSService
 
@@ -161,7 +212,7 @@ async def fetch_hints(call_id: str) -> str | None:
     """Form vocabulary for Whisper (brand name, question labels, answer options)."""
     try:
         async with httpx.AsyncClient(timeout=5) as http:
-            form_id = (await http.get(f"{API_URL}/api/calls/{call_id}")).json()["form_id"]
+            form_id = (await http.get(f"{API_URL}/api/calls/{call_id}/brief")).json()["form_id"]
             if form_id.startswith("__"):
                 return None
             return (await http.get(f"{API_URL}/api/forms/{form_id}/hints")).json()["text"]
@@ -207,13 +258,27 @@ def caller_from_sip(data: dict) -> str | None:
     return None
 
 
+def vad_stop_secs(channel: str) -> float:
+    """Silence that ends the caller's turn. Phone callers pause mid-sentence, so calls wait longer."""
+    raw = os.getenv("BOLO_VAD_STOP_SECS")
+    if raw:
+        return float(raw)
+    return 0.5 if channel == "sip" else 0.2
+
+
+def task_idle_kwargs(channel: str) -> dict:
+    """The phone bot waits for calls indefinitely: an idle restart would leave the line dead for seconds."""
+    return {"idle_timeout_secs": None} if channel == "sip" else {}
+
+
 async def run_bot(transport, channel: str, caller: str | None = None) -> None:
     stt, tts = make_stt(), make_tts()
     if hasattr(tts, "preload"):
         await tts.preload([l.strip() for l in os.getenv("BOLO_PRELOAD_LANGS", "hi,en").split(",") if l.strip()])
     context = LLMContext()
     aggregators = LLMContextAggregatorPair(
-        context, user_params=LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer()))
+        context, user_params=LLMUserAggregatorParams(
+            vad_analyzer=SileroVADAnalyzer(params=VADParams(stop_secs=vad_stop_secs(channel)))))
 
     task: PipelineTask | None = None
     call = {"id": None, "caller": caller}
@@ -238,7 +303,8 @@ async def run_bot(transport, channel: str, caller: str | None = None) -> None:
         transport.output(),
         aggregators.assistant(),
     ])
-    task = PipelineTask(pipeline, params=PipelineParams(enable_metrics=True, enable_usage_metrics=True))
+    task = PipelineTask(pipeline, params=PipelineParams(enable_metrics=True, enable_usage_metrics=True),
+                        **task_idle_kwargs(channel))
 
     if channel == "sip":
         @transport.event_handler("on_dialin_connected")

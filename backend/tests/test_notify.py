@@ -2,6 +2,7 @@ import json
 
 import httpx
 
+from bolo import notify
 from bolo.notify import AndroidGateway, LogOnly, WhatsAppCloud, channels_from_env, deliver, e164
 
 
@@ -199,3 +200,20 @@ def test_send_receipt_attaches_pdf_on_whatsapp(monkeypatch):
     assert docs == [("+919876543210", b"%PDF", "BOLO-261202-AB12.pdf")]
     monkeypatch.setenv("RECEIPT_PDF", "0")
     assert "pdf" not in send_receipt(s)
+
+
+def test_traccar_gateway_payload():
+    seen = {}
+
+    def handler(req):
+        seen.update(url=str(req.url), auth=req.headers.get("authorization"), body=json.loads(req.content))
+        return httpx.Response(200, text="")
+
+    env = {"TRACCAR_SMS_URL": "http://192.168.1.9:8082/", "TRACCAR_SMS_KEY": "k123"}
+    gw = notify.TraccarGateway(env, client=client(handler))
+    assert gw.configured() and gw.name == "traccar"
+    gw.send("+919876543210", "Bolo: hi", "BOLO-1")
+    assert seen == {"url": "http://192.168.1.9:8082/", "auth": "k123",
+                    "body": {"to": "+919876543210", "message": "Bolo: hi"}}
+    assert not notify.TraccarGateway({}).configured()
+    assert "traccar" in notify.CHANNELS

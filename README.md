@@ -60,8 +60,21 @@ uv run --extra linux bot.py   # browser test first: http://<box-ip>:7860
 cd asterisk && docker compose up -d   # edit CHANGE_ME values in config/pjsip.conf first
 ./run_sip.sh                  # bot registers to Asterisk as extension "bolo"
 ```
-Test without a phone number: install Linphone/Zoiper on your phone, register as `6001` to the box's IP, dial `100`.
+Test without a phone number: install Linphone/Zoiper on your phone, register as `6001` to the box's IP, dial `9595`.
 For a real number, uncomment the trunk block in `voice/asterisk/config/pjsip.conf`.
+
+## For organisations and for applicants
+
+- **Organisations** sign in at `/login` (Organisation tab) and see only their own forms and applicants on `/dashboard`.
+  They set each application's status; the applicant gets an SMS in their language.
+- **Applicants** need only a phone. The shared number can run a **menu** (pick an organisation by name or keypad).
+  On any call they can ask for their status or say "mera data hata do". With a smartphone, `/me` shows the same.
+- Public pages: `/apply` (who you can apply to, what to keep ready) and `/organisations`.
+- Demo accounts (also on the sign-in page): staff `admin@swiftdrop.demo`, `admin@nesteasy.demo`,
+  `admin@skillup.demo`, super-admin `super@bolo.demo`, password `bolo-demo`. Applicants `9000000001`,
+  `9000000002`, code `123456` (never sent by SMS).
+- Real sign-in codes need an SMS channel. Free: SMS Gateway for Android on a spare phone with your own SIM.
+- The filler signs in as the demo super-admin by default (`BOLO_FILLER_EMAIL` / `BOLO_FILLER_PASSWORD` to change).
 
 ## What it does
 
@@ -130,7 +143,7 @@ Bolo can fill a real Tally or Google Forms form while the caller talks.
    only: these settings show live call data to every device on it.
 5. **Call from a real phone, free.** Install Linphone or Zoiper on the phone, join the same Wi-Fi and
    add a SIP account for the Asterisk box (user `6001`, the password in
-   `voice/asterisk/config/pjsip.conf`, domain = the Asterisk machine's IP). Dial `100` and Bolo
+   `voice/asterisk/config/pjsip.conf`, domain = the Asterisk machine's IP). Dial `9595` and Bolo
    answers. No SIM card or paid number is needed. The browser call at `http://localhost:7860/client/`
    is the backup.
 

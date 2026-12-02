@@ -63,7 +63,9 @@ def receipt_text(s: CallSession) -> str:
     code = s.language or "en"
     tpl = RECEIPT_TEMPLATES.get(code) or RECEIPT_TEMPLATES.get(code.split("-")[0]) or RECEIPT_TEMPLATES["en"]
     title = s.form.title if len(s.form.title) <= TITLE_MAX else s.form.title[: TITLE_MAX - 1].rstrip() + "…"
-    return tpl.format(title=title, ref=s.reference)
+    from .sms import with_fraud_line
+
+    return with_fraud_line(tpl.format(title=title, ref=s.reference), code)
 
 
 def _receipt_phone(s: CallSession) -> str | None:

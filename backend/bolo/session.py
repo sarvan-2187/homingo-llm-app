@@ -68,6 +68,12 @@ class CallSession:
         self.ended_at: float | None = None
         self.fields: dict[str, FieldState] = {f.id: FieldState() for f in form.fields}
         self.transcript: list[TranscriptLine] = []
+        self.consent_at: float | None = None      # when the caller agreed to share answers (spoken consent)
+        self.after_consent_note: str | None = None  # e.g. "welcome back": said only after consent
+        self.after_consent = None  # e.g. resume an unfinished application: done only after consent
+        self.org_status: str | None = None        # set by organisation staff after submission
+        self.org_status_reason: str | None = None
+        self.status_history: list[dict[str, Any]] = []
         self._bus = bus
 
     # ---------- events ----------
@@ -95,6 +101,8 @@ class CallSession:
     # ---------- transcript ----------
     def add_line(self, role: Literal["caller", "agent", "officer"], text: str, lang: str | None = None) -> TranscriptLine:
         line = TranscriptLine(role=role, text=text, lang=lang)
+        if self.status in ("declined", "deleted"):
+            return line  # the caller said no: nothing from this call is kept
         self.transcript.append(line)
         self._emit("transcript", index=len(self.transcript) - 1, line=line.as_dict())
         return line
@@ -202,6 +210,35 @@ class CallSession:
         self._emit("submitted", reference=self.reference, values=self.values())
         return self.reference
 
+    def give_consent(self) -> None:
+        self.consent_at = time.time()
+        if self.after_consent:
+            hook, self.after_consent = self.after_consent, None
+            hook()
+        if self.after_consent_note:
+            self.add_note(self.after_consent_note)
+            self.after_consent_note = None
+        self._emit("consent", agreed=True)
+
+    def decline(self) -> None:
+        """The caller did not agree: keep only a "declined" stub (no answers, no transcript)."""
+        for st in self.fields.values():
+            st.value, st.raw, st.confirmed, st.confidence = None, None, False, 0.0
+        self.transcript = []
+        self.typed = {}
+        self.caller, self.consent_at, self.after_consent, self.after_consent_note = None, None, None, None
+        self.reference, self.receipt, self.handoff_reason = None, None, None
+        self.doc_check, self.doc_link, self.web_checks = None, None, None
+        self.org_status, self.org_status_reason, self.status_history = None, None, []
+        self.status = "declined"
+        self.ended_at = time.time()
+        self._emit("consent", agreed=False)
+
+    def wipe_deleted(self) -> None:
+        """This caller just deleted their data on the call: forget this call's answers too."""
+        self.decline()
+        self.status, self.caller = "deleted", None
+
     def handoff(self, reason: str) -> None:
         self.status = "handoff"
         self.handoff_reason = reason
@@ -251,6 +288,10 @@ class CallSession:
         elif self.doc_link:
             lines.append("ID photo: link sent, photo NOT received yet. If the caller says done, tell them it has "
                          "not arrived; they can try again or say skip.")
+        from .tools import consent_required
+
+        if consent_required() and self.consent_at is None:
+            lines.append("Consent: NOT given yet. Ask it first (who receives the answers), then record_consent.")
         nxt = self.next_field()
         lines.append(f"Next to ask: {nxt}" if nxt else "All fields filled.")
         return "\n".join(lines)
@@ -260,6 +301,7 @@ class CallSession:
             "id": self.id,
             "form_id": self.form.form_id,
             "form_title": self.form.title,
+            "org_id": self.form.org_id,
             "caller": self.caller,
             "channel": self.channel,
             "language": self.language,
@@ -275,6 +317,10 @@ class CallSession:
             "pace": self.pace,
             "web_checks": self.web_checks,
             "typed": self.typed,
+            "consent_at": self.consent_at,
+            "org_status": self.org_status,
+            "org_status_reason": self.org_status_reason,
+            "status_history": self.status_history,
             "started_at": self.started_at,
             "ended_at": self.ended_at,
             "fields": [

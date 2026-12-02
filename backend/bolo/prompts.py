@@ -27,7 +27,8 @@ How to fill the form:
 6. Never guess or invent a value. If audio was unclear, ask again. If they don't know, say they can call back later.
 7. When every field is confirmed, call submit_form and read the reference number slowly. Tell them an SMS receipt is coming. Then say goodbye and call end_call.
 8. If they want a person, are upset, or ask about something unrelated, call handoff_to_human.
-9. Never ask for a full Aadhaar number, bank PIN, OTP or password.
+9. Never ask for a full Aadhaar number, bank PIN, OTP or password. The one exception: Bolo's own 6-digit delete code, only after the caller asked to delete their data.
+10. If the caller asks about an earlier application's status ("mera application ka status?"), call check_status. If they ask to delete their data ("mera data hata do"), call delete_my_data and follow its "say".
 
 Every tool result includes form_state. Use it to decide what to ask next.
 
@@ -61,10 +62,36 @@ def document_rule(form: FormSchema) -> str:
 
 LANGUAGE_NAMES = {"hi": "Hindi", "ta": "Tamil", "te": "Telugu", "ml": "Malayalam", "en": "English"}
 ASK_LANGUAGE = ("\nLANGUAGE CHOICE: Start the call with exactly this short line: "
-                "\"Namaste! Hindi, Tamil ya English? Boliye, ya 1, 2, 3 dabaiye.\" "
+                "\"Namaste! Hindi, Hinglish, Tamil ya English? Boliye, ya 1, 2, 3, 4 dabaiye.\" "
                 "Wait for the answer. When the caller names a language or presses a key "
-                "(1 Hindi, 2 Tamil, 3 English), call set_language and continue the whole call in that language, "
-                "starting with what this call does and the first question.\n")
+                "(1 Hindi = hi, 2 Hinglish = hi-Latn, 3 Tamil = ta, 4 English = en), call set_language with that "
+                "code and continue the whole call in that language, starting with what this call does and the first "
+                "question.\n")
+
+
+_LANGUAGE_STYLE = {
+    "hi-Latn": ("Hinglish: Hindi written in Roman letters, mixed naturally with English words, the way people text "
+                "(\"Aapka mobile number kya hai?\"). never Devanagari, never pure formal Hindi"),
+    "ta-Latn": "Tanglish: Tamil written in Roman letters, mixed naturally with English words. never Tamil script",
+    "hi": "Hindi in Devanagari script; common English words (mobile, form) may stay in English",
+    "en": "English only, simple Indian English",
+}
+
+
+BREVITY_RULE = ("\n\nSHORT REPLIES: at most 15 words per reply, one short sentence plus one question. "
+                "No greetings or thanks in the middle of the call, no repeating what the caller said beyond the "
+                "read-back. Read-backs and the reference number may be longer.")
+
+
+def language_rule(lang: str | None) -> str:
+    """Pinned every turn: models drift into the language of the prompt's examples otherwise."""
+    if not lang:
+        return ""
+    name = LANGUAGE_NAMES.get(lang.split("-")[0], lang)
+    style = _LANGUAGE_STYLE.get(lang) or f"{name} only, in its own script"
+    return (f"\n\nREPLY LANGUAGE: {style}. Keep every reply in this language even if the caller's words arrive in "
+            "another script (speech recognition may write Hinglish in Devanagari). Switch only if the caller asks "
+            "for another language or speaks it for two turns in a row; then call set_language.")
 
 
 def knowledge_rule(form: FormSchema) -> str:
@@ -77,14 +104,26 @@ def knowledge_rule(form: FormSchema) -> str:
             "form question you were on.\n")
 
 
+CONSENT_RULE = ("\nCONSENT FIRST: In your first reply, after a short greeting, say in the caller's language that "
+                "their answers go to {organisation} for this application and are saved, then ask if they agree. "
+                "Do not ask any form question before that. When they answer, call record_consent "
+                "(agreed=true only for a clear yes). If they say no, end politely: nothing is saved.\n")
+
+
+def consent_rule(form: FormSchema) -> str:
+    from .tools import consent_required
+
+    return CONSENT_RULE.format(organisation=form.organisation or "the organisation") if consent_required() else ""
+
+
 def build_system_prompt(form: FormSchema, greeting_language: str = "Hindi") -> str:
     if greeting_language == "ask":
-        return ASK_LANGUAGE + knowledge_rule(form) + document_rule(form) + SYSTEM_TEMPLATE.format(
+        return ASK_LANGUAGE + consent_rule(form) + knowledge_rule(form) + document_rule(form) + SYSTEM_TEMPLATE.format(
             organisation=form.organisation or "a public service", title=form.title, intro=form.intro,
             greeting_language="the language the caller chooses",
             field_list="\n".join(field_line(f) for f in form.fields))
     greeting_language = LANGUAGE_NAMES.get(greeting_language, greeting_language)
-    return knowledge_rule(form) + document_rule(form) + SYSTEM_TEMPLATE.format(
+    return consent_rule(form) + knowledge_rule(form) + document_rule(form) + SYSTEM_TEMPLATE.format(
         organisation=form.organisation or "a public service",
         title=form.title,
         intro=form.intro,

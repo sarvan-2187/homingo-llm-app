@@ -25,11 +25,18 @@ Copy `backend/.env.example` to `backend/.env` and `voice/.env.example` to `voice
 | `BOLO_CORS` | Browser origins allowed to call the API (default: the local dashboard). |
 | `BOLO_WATCH_MINUTES` | Background openings check; off unless set, minimum 30. |
 | `BOLO_CALLBACK_TRUNK`, `BOLO_CALLBACK_MAP` | Missed-call callbacks through a paid trunk. |
+| `BOLO_AUTH` | `1` (default) staff pages need sign-in; `0` treats every request as the super-admin (local testing only). |
+| `BOLO_REQUIRE_CONSENT` | `1` (default) Bolo asks for spoken consent before the first question; nothing is saved without it. |
+| `BOLO_DEMO_ACCOUNTS` | `1` (default) demo staff, demo numbers and code `123456` work; set `0` on any real deployment. |
+| `TRACCAR_SMS_URL`, `TRACCAR_SMS_KEY` | Traccar SMS Gateway (free Android app, local service): real SMS from your own SIM. Add `traccar` to `SMS_PROVIDERS`. |
+| `BOLO_DEMO_DATA` | `1` (default) adds sample applications for the demo applicant numbers on start. |
+| `BOLO_PHONE` | The shared Bolo number shown on the Apply page. |
 
 ## Voice (`voice/.env`)
 
 | Setting | Purpose |
 |---|---|
+| `TTS_ENGINE=azure`, `AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION` | Microsoft neural voices, Indian and male, one per language (`AZURE_VOICES` to override). |
 | `BOLO_API_URL` | Backend address (default `http://localhost:8000`). |
 | `STT_ENGINE` | `mlx` (Mac) or `whisper` (CUDA). `WHISPER_MODEL`, `WHISPER_DEVICE`, `WHISPER_COMPUTE` tune it. |
 | `TTS_ENGINE`, `PIPER_VOICES` | Piper voices per language (male voices). |

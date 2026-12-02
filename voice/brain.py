@@ -40,12 +40,17 @@ def last_user_text(messages: list) -> str | None:
     return None
 
 
-KEYPAD_LANGUAGES = {"1": ("hi", "Hindi"), "2": ("ta", "Tamil"), "3": ("en", "English")}
+KEYPAD_LANGUAGES = {"1": ("hi", "Hindi"), "2": ("hi-Latn", "Hinglish"), "3": ("ta", "Tamil"), "4": ("en", "English")}
 
 
 def keypad_language(digit: str) -> tuple[str, str] | None:
     """Keypad choice at the start of a call: 1 Hindi, 2 Tamil, 3 English."""
     return KEYPAD_LANGUAGES.get(digit)
+
+
+# Hang up once Bolo has spoken its last line for these: the application is in (or the caller said no,
+# asked for a person, or deleted their data). The goodbye audio plays before the call ends.
+CALL_OVER = ("ended", "handoff", "declined", "submitted", "deleted")
 
 
 class BackendBrain(FrameProcessor):
@@ -138,7 +143,7 @@ class BackendBrain(FrameProcessor):
 
     async def _after_turn(self) -> None:
         try:
-            snap = (await self._http.get(f"{self._api}/api/calls/{self._call_id}")).json()
+            snap = (await self._http.get(f"{self._api}/api/calls/{self._call_id}/brief")).json()
         except httpx.HTTPError:
             return
         lang = snap.get("language")
@@ -155,5 +160,5 @@ class BackendBrain(FrameProcessor):
                 logger.info(f"speech pace -> {pace}")
                 await self.push_frame(TTSUpdateSettingsFrame(delta=settings))
             self._pace = pace
-        if snap.get("status") in ("ended", "handoff") and self._on_call_over:
+        if snap.get("status") in CALL_OVER and self._on_call_over:
             await self._on_call_over(snap["status"])

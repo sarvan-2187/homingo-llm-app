@@ -4,8 +4,9 @@ version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
     "httpx>=0.29.0",
-    "pipecat-ai[piper,runner,sarvam,silero,webrtc,websocket]>=1.17.0",
+    "pipecat-ai[azure,piper,runner,sarvam,silero,webrtc,websocket]>=1.17.0",
     "python-dotenv>=1.2.4",
+    "edge-tts>=7.4",  # TTS_ENGINE=edge: Microsoft Indian neural voices, no key (unofficial endpoint)
 ]
 
 [project.optional-dependencies]
@@ -14,6 +15,9 @@ mac = [
 ]
 linux = [
     "pipecat-ai[sip,whisper]>=1.17.0",
+]
+sip = [  # phone calls through Asterisk on a Mac (asterisk/mac/up.sh)
+    "pipecat-ai[sip]>=1.17.0",
 ]
 
 [dependency-groups]

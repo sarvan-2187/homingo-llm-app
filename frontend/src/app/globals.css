@@ -3,6 +3,7 @@
 @theme inline {
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+  --font-display: var(--font-funnel-display);
 }
 
 body {
@@ -28,54 +29,91 @@ body {
 .animate-pop { animation: bolo-pop 0.5s ease-out; }
 .animate-rise { animation: bolo-rise 0.35s ease-out; }
 
-/* ---------- landing: dithered dusk sky ---------- */
-.bolo-sky {
-  background: linear-gradient(180deg, #0f2a5f 0%, #1d4a8f 28%, #3f6fb3 48%, #8aa3c9 64%, #e2a576 82%, #f2b583 100%);
-  position: relative;
-  isolation: isolate;
+/* ---------- landing: scroll-driven sky, morning -> dusk -> night ----------
+   --sky goes 0 (top of page) to 1 (bottom), set once per frame by SkyBackdrop.
+   Only opacity and transform change, so scrolling never repaints the gradients. */
+:root { --sky: 0; }
+.sky-layer { position: fixed; inset: 0; will-change: opacity; pointer-events: none; }
+.sky-day   { background: linear-gradient(180deg, #2f6fb8 0%, #5c97d6 40%, #9cc4ea 75%, #cfe3f5 100%);
+             opacity: clamp(0, calc(1 - var(--sky) * 2.2), 1); }
+.sky-dusk  { background: linear-gradient(180deg, #0f2a5f 0%, #1d4a8f 28%, #3f6fb3 48%, #8aa3c9 64%, #e2a576 82%, #f2b583 100%);
+             opacity: clamp(0, calc(1 - (var(--sky) - 0.45) * (var(--sky) - 0.45) * 9), 1); }
+.sky-night { background: linear-gradient(180deg, #020617 0%, #0b1533 45%, #17224a 75%, #2a2f5c 100%);
+             opacity: clamp(0, calc((var(--sky) - 0.55) * 2.6), 1); }
+.sky-dither { background-image: radial-gradient(rgba(255, 255, 255, 0.08) 0.9px, transparent 1.1px); background-size: 3px 3px; }
+.sky-sun {
+  position: fixed; right: 10%; top: 14vh; width: 110px; height: 110px; border-radius: 9999px;
+  background: #ffe9bf; pointer-events: none; will-change: transform, opacity;
+  box-shadow: 0 0 0 40px rgba(255, 214, 160, 0.18), 0 0 0 90px rgba(255, 214, 160, 0.08), 0 0 120px 60px rgba(255, 190, 130, 0.35);
+  transform: translateY(calc(var(--sky) * 95vh)) scale(calc(1 + var(--sky) * 0.25));
+  opacity: clamp(0, calc(1 - (var(--sky) - 0.5) * 4), 1);
 }
-.bolo-sky::before {
-  /* dot dither so the gradient reads like a pixel sunset */
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background-image: radial-gradient(rgba(255, 255, 255, 0.09) 0.9px, transparent 1.1px);
-  background-size: 3px 3px;
-  pointer-events: none;
+.sky-moon {
+  position: fixed; left: 5%; top: 7vh; width: 64px; height: 64px; border-radius: 9999px; pointer-events: none;
+  background: radial-gradient(circle at 35% 35%, #fbfbf4 0%, #e6e7dc 60%, #c9cbbd 100%);
+  box-shadow: 0 0 60px 18px rgba(220, 230, 255, 0.25); will-change: transform, opacity;
+  transform: translateY(calc((1 - var(--sky)) * 25vh));
+  opacity: clamp(0, calc((var(--sky) - 0.7) * 3.4), 1);
 }
-.bolo-sun {
-  position: absolute;
-  width: 110px;
-  height: 110px;
-  border-radius: 9999px;
-  background: #ffe3b0;
-  box-shadow: 0 0 0 40px rgba(255, 214, 160, 0.18), 0 0 0 90px rgba(255, 214, 160, 0.08), 0 0 120px 60px rgba(255, 200, 140, 0.35);
+.sky-stars { opacity: clamp(0, calc((var(--sky) - 0.55) * 2.5), 1); }
+.sky-star { position: absolute; width: 2px; height: 2px; border-radius: 9999px; background: #fff; }
+.sky-star.twinkle { animation: sky-twinkle 3s ease-in-out infinite alternate; }
+@keyframes sky-twinkle { from { opacity: 0.35; } to { opacity: 1; } }
+.sky-cloud {
+  position: fixed; height: 38px; border-radius: 9999px; background: #fff; filter: blur(3px); pointer-events: none;
+  opacity: clamp(0, calc(0.55 - var(--sky) * 0.75), 0.55); will-change: transform;
+  animation: bolo-drift 14s ease-in-out infinite alternate;
 }
-.bolo-cloud {
-  position: absolute;
-  height: 38px;
-  border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.55);
-  filter: blur(3px);
-  image-rendering: pixelated;
+.sky-cloud::before, .sky-cloud::after { content: ""; position: absolute; border-radius: 9999px; background: inherit; }
+.sky-cloud::before { width: 55%; height: 150%; left: 15%; top: -60%; }
+.sky-cloud::after { width: 40%; height: 120%; right: 12%; top: -40%; }
+@keyframes bolo-drift { from { translate: 0 0; } to { translate: 40px 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .sky-cloud, .sky-star.twinkle, .bolo-typing { animation: none; }
 }
-.bolo-cloud::before,
-.bolo-cloud::after {
-  content: "";
-  position: absolute;
-  border-radius: 9999px;
-  background: inherit;
-}
-.bolo-cloud::before { width: 55%; height: 150%; left: 15%; top: -60%; }
-.bolo-cloud::after { width: 40%; height: 120%; right: 12%; top: -40%; }
-@keyframes bolo-drift {
-  from { transform: translateX(0); }
-  to { transform: translateX(40px); }
-}
-.bolo-drift { animation: bolo-drift 14s ease-in-out infinite alternate; }
-@keyframes bolo-type {
-  from { width: 0; }
-  to { width: 100%; }
-}
+@keyframes bolo-type { from { width: 0; } to { width: 100%; } }
 .bolo-typing { overflow: hidden; white-space: nowrap; animation: bolo-type 1.6s steps(28) both; }
+
+/* ---------- landing: glass cards and animated flow lines ---------- */
+.glass {
+  background: rgba(10, 15, 35, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(18px) saturate(130%);
+  -webkit-backdrop-filter: blur(18px) saturate(130%);
+}
+.glass-strong { background: rgba(10, 15, 35, 0.68); }
+.flow-line { position: relative; overflow: hidden; background: rgba(255, 255, 255, 0.22); border-radius: 9999px; }
+.flow-line::after {
+  content: ""; position: absolute; border-radius: 9999px;
+  background: linear-gradient(90deg, transparent, #fdba74, #5eead4, transparent);
+}
+.flow-h { height: 2px; }
+.flow-h::after { top: 0; bottom: 0; width: 45%; animation: flow-x 1.8s linear infinite; }
+.flow-v { width: 2px; }
+.flow-v::after { left: 0; right: 0; height: 45%; animation: flow-y 1.8s linear infinite;
+  background: linear-gradient(180deg, transparent, #fdba74, #5eead4, transparent); }
+.flow-rev::after { animation-direction: reverse; }
+@keyframes flow-x { from { left: -45%; } to { left: 100%; } }
+@keyframes flow-y { from { top: -45%; } to { top: 100%; } }
+@media (prefers-reduced-motion: reduce) { .flow-line::after { animation: none; display: none; } }
+
+/* Landing and public pages: Funnel Display for headings, Geist for body text. */
+.landing h1,
+.landing h2,
+.landing h3 {
+  font-family: var(--font-funnel-display), var(--font-geist-sans), system-ui, sans-serif;
+}
+
+/* Landing hero demo: messages slide in, caret blinks, checks pop. */
+@keyframes hero-in { from { opacity: 0; transform: translateY(6px) scale(0.98); } to { opacity: 1; transform: none; } }
+.hero-msg { animation: hero-in 0.28s ease-out both; }
+@keyframes hero-blink { 50% { opacity: 0; } }
+.hero-caret { animation: hero-blink 0.9s steps(1) infinite; }
+@keyframes hero-pop { 0% { transform: scale(0); } 70% { transform: scale(1.2); } 100% { transform: scale(1); } }
+.hero-check { animation: hero-pop 0.3s ease-out both; }
+@media (prefers-reduced-motion: reduce) { .hero-msg, .hero-caret, .hero-check { animation: none; } }
+@keyframes hero-glow { 0%, 100% { box-shadow: 0 0 0 0 rgb(234 88 12 / 0.35), 0 25px 50px -12px rgb(0 0 0 / 0.25); } 50% { box-shadow: 0 0 28px 4px rgb(234 88 12 / 0.35), 0 25px 50px -12px rgb(0 0 0 / 0.25); } }
+.hero-glow { animation: hero-glow 2.2s ease-in-out infinite; }
+@keyframes hero-pulse { 50% { opacity: 0.45; } }
+.hero-pulse { animation: hero-pulse 1s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .hero-glow, .hero-pulse { animation: none; } }

@@ -92,3 +92,17 @@ def test_standard_ids_for_phone_name_dob():
 
 def test_builder_prompt_uses_greeting_language():
     assert "Hindi" in builder.builder_system("Hindi")
+
+
+def test_republish_updates_same_form(forms_dir):
+    """Fixing the title on the same call must update the published form, not create another one."""
+    d = builder.FormDraft()
+    builder.run_builder_tool(d, None, "set_form_info", {"title": "Farmer Internal Recruitment", "organisation": "Convai"})
+    builder.run_builder_tool(d, None, "add_field", {"label": "Full name", "type": "text"})
+    first = json.loads(builder.run_builder_tool(d, None, "publish_form", {}))["form_id"]
+    before = {p.name for p in forms_dir.glob("*.json")}
+    builder.run_builder_tool(d, None, "set_form_info", {"title": "Intern Recruitment Form", "organisation": "Convai"})
+    again = json.loads(builder.run_builder_tool(d, None, "publish_form", {}))["form_id"]
+    assert again == first
+    assert {p.name for p in forms_dir.glob("*.json")} == before
+    assert schema.load_form(first).title == "Intern Recruitment Form"

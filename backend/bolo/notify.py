@@ -114,6 +114,26 @@ class Twilio:
         return r.json().get("sid")
 
 
+class TraccarGateway:
+    """Traccar SMS Gateway (Android, free, open source), local HTTP API: POST {url} with the API key."""
+
+    name = "traccar"
+
+    def __init__(self, env=os.environ, client: httpx.Client | None = None) -> None:
+        self.url = (env.get("TRACCAR_SMS_URL") or "").strip()   # e.g. http://192.168.1.20:8082/
+        self.key = env.get("TRACCAR_SMS_KEY") or ""
+        self.client = client or httpx.Client(timeout=10)
+
+    def configured(self) -> bool:
+        return bool(self.url and self.key)
+
+    def send(self, to_e164, body, reference):
+        r = self.client.post(self.url, json={"to": to_e164, "message": body},
+                             headers={"Authorization": self.key})
+        r.raise_for_status()
+        return None
+
+
 class LogOnly:
     """Demo fallback: no message leaves the server; the dashboard shows the receipt."""
 
@@ -127,11 +147,11 @@ class LogOnly:
         return None
 
 
-CHANNELS = {"android": AndroidGateway, "whatsapp": WhatsAppCloud, "twilio": Twilio, "log": LogOnly}
+CHANNELS = {"android": AndroidGateway, "traccar": TraccarGateway, "whatsapp": WhatsAppCloud, "twilio": Twilio, "log": LogOnly}
 
 
 def channels_from_env(env=os.environ) -> list[Channel]:
-    names = [n.strip() for n in (env.get("SMS_PROVIDERS") or "android,whatsapp,twilio,log").split(",") if n.strip()]
+    names = [n.strip() for n in (env.get("SMS_PROVIDERS") or "android,traccar,whatsapp,twilio,log").split(",") if n.strip()]
     out = []
     for n in names:
         cls = CHANNELS.get(n)
@@ -195,7 +215,7 @@ def alert(kind: str, text: str, channels: list[Channel] | None = None) -> list[d
     if not numbers:
         return []
     if channels is None:
-        names = os.getenv("ALERT_CHANNELS") or os.getenv("SMS_PROVIDERS") or "android,whatsapp,twilio,log"
+        names = os.getenv("ALERT_CHANNELS") or os.getenv("SMS_PROVIDERS") or "android,traccar,whatsapp,twilio,log"
         channels = channels_from_env({**os.environ, "SMS_PROVIDERS": names})
     out = []
     for n in numbers:

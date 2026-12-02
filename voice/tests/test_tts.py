@@ -67,3 +67,15 @@ def test_hints_can_be_switched_off(monkeypatch):
     assert bot.hints_enabled() is False
     monkeypatch.setenv("BOLO_STT_HINTS", "1")
     assert bot.hints_enabled() is True
+
+
+def test_azure_indian_male_voice_per_language():
+    from bot import AZURE_VOICES, azure_switch_settings
+
+    assert AZURE_VOICES["en"] == "en-IN-PrabhatNeural"  # Indian English, male
+    assert AZURE_VOICES["hi"] == "hi-IN-MadhurNeural"
+    assert AZURE_VOICES["ta"] == "ta-IN-ValluvarNeural"
+    assert all("-IN-" in v for v in AZURE_VOICES.values())
+    s = azure_switch_settings("hi-Latn")  # Hinglish callers get the Hindi voice
+    assert s.voice == "hi-IN-MadhurNeural" and s.language == "hi-IN"
+    assert azure_switch_settings("fr") is None

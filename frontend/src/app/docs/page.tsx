@@ -7,6 +7,8 @@ export const metadata: Metadata = { title: "Docs · Bolo" };
 const SECTIONS = [
   ["quick-start", "Quick start"],
   ["how-it-works", "How it works"],
+  ["two-audiences", "Organisations and applicants"],
+  ["demo-accounts", "Demo accounts"],
   ["live-form-fill", "Live form fill"],
   ["phone-calls", "Phone calls"],
   ["languages", "Languages"],
@@ -132,6 +134,36 @@ cd filler && uv sync && uv run python -m filler`}</Code>
             </p>
           </Section>
 
+          <Section id="two-audiences" title="Organisations and applicants">
+            <p>
+              <b>Organisations</b> (staff) sign in with email and password and see only their own forms, calls and
+              applicants. They open or close each form on the shared line and the public Apply page, and set each
+              submitted application&apos;s status: received, under review, approved, needs a document (with a reason) or
+              rejected. The applicant gets an SMS in their language. The Bolo <b>super-admin</b> runs the shared number:
+              one form, the voice form builder, or the <b>menu</b>, where callers pick any open form by name or keypad.
+            </p>
+            <p className="mt-3">
+              <b>Applicants</b> need nothing but a phone. On any call they can ask &quot;mera application ka status?&quot;
+              (matched by caller ID, or by the reference from their SMS) or &quot;mera data hata do&quot; (an SMS code they
+              read back confirms it). Smartphone users can also sign in at <C>/me</C> with their number and a one-time
+              code to see applications, PDFs and receipts, or delete their data.
+            </p>
+            <p className="mt-3">
+              Safety: before the first question Bolo says who receives the answers and asks for consent; a no keeps only a
+              &quot;caller declined&quot; note. Every SMS ends with &quot;Bolo never asks for money or OTPs&quot;. Deleting
+              reaches every organisation; each keeps only &quot;deleted at the applicant&apos;s request&quot;.
+            </p>
+          </Section>
+
+          <Section id="demo-accounts" title="Demo accounts">
+            <p>Shown on the sign-in page with a &quot;Use demo account&quot; button. They work only for these demo accounts.</p>
+            <ul className="mt-3 list-disc space-y-1 pl-5">
+              <li>Staff: <C>admin@swiftdrop.demo</C>, <C>admin@nesteasy.demo</C>, <C>admin@skillup.demo</C>; super-admin <C>super@bolo.demo</C>. Password <C>bolo-demo</C>.</li>
+              <li>Applicants: <C>9000000001</C> and <C>9000000002</C>, code <C>123456</C>. No real SMS is ever sent to them; each has sample applications.</li>
+              <li>Real numbers get a real code by SMS, so an SMS channel must be set up (see SMS and WhatsApp).</li>
+            </ul>
+          </Section>
+
           <Section id="live-form-fill" title="Live form fill">
             <ol className="list-decimal space-y-2 pl-5">
               <li>
@@ -162,7 +194,7 @@ cd filler && uv sync && uv run python -m filler`}</Code>
             <p>
               <b>Free, no SIM:</b> install Linphone or Zoiper on a phone on the same Wi-Fi, add a SIP account (user{" "}
               <C>6001</C>, the password in <C>voice/asterisk/config/pjsip.conf</C>, domain = the Asterisk machine&apos;s
-              IP) and dial <C>100</C>.
+              IP) and dial <C>9595</C>.
             </p>
             <p>
               <b>Real number:</b> add a SIP trunk (for example Exotel) in <C>pjsip.conf</C>. <b>Missed call:</b> extension
@@ -211,7 +243,10 @@ cd filler && uv sync && uv run python -m filler`}</Code>
               Receipts reach feature phones as SMS in the caller&apos;s language, sent from your own Android phone with
               SMS Gateway for Android (local server mode), or via Twilio. With a WhatsApp Cloud API number, the receipt and
               the filled form as a PDF arrive on WhatsApp. WhatsApp needs the person to have messaged your number in the
-              last 24 hours. Without any channel set up, receipts appear on the dashboard so the demo never breaks.
+              last 24 hours. Without any channel set up, receipts appear on the dashboard so the demo never breaks, but sign-in
+              codes for real numbers cannot be sent (use the demo numbers). <b>Free option:</b> install SMS Gateway for
+              Android on a spare Android phone with an Indian SIM (most prepaid plans include 100 SMS a day), start its
+              local server, and set <C>ANDROID_SMS_URL</C>, <C>ANDROID_SMS_USER</C>, <C>ANDROID_SMS_PASS</C>.
             </p>
           </Section>
 

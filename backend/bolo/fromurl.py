@@ -87,7 +87,8 @@ def _draft(data: dict, organisation: str | None) -> builder.FormDraft:
     return draft
 
 
-async def form_from_url(url: str, organisation: str | None, client, router) -> dict[str, Any]:
+async def form_from_url(url: str, organisation: str | None, client, router, org_id: str = "bolo",
+                        make_live: bool = True) -> dict[str, Any]:
     """Scrape `url` with Olostep, build and publish a phone form. Raises OlostepError or ValueError."""
     res = await client.scrape(url, ("markdown",), FORM_JSON_SCHEMA)
     markdown = res.get("markdown_content") or ""
@@ -103,7 +104,8 @@ async def form_from_url(url: str, organisation: str | None, client, router) -> d
                 draft = mine
     if draft is None or not draft.fields:
         raise ValueError("No application questions could be found on that page.")
-    form_id = builder.publish(draft, extra={"source_url": url, "knowledge_urls": [url]})
+    form_id = builder.publish(draft, extra={"source_url": url, "knowledge_urls": [url], "org_id": org_id},
+                              make_live=make_live)
     if markdown:
         kb.add_pages(form_id, [{"url": url, "markdown_content": markdown}])
     return {"form_id": form_id, "title": draft.title, "organisation": draft.organisation,

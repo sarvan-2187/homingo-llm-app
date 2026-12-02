@@ -53,3 +53,22 @@ async def test_runner_follows_a_call():
     statuses = [(path.split("/")[3], body["status"]) for path, body in posts]
     assert ("c1", "opened") in statuses and ("c1", "typed") in statuses and ("c1", "ready") in statuses
     assert ("c2", "submitted") in statuses
+
+
+def test_sign_in_token_and_fallback():
+    import asyncio
+
+    import httpx
+
+    from filler.runner import sign_in
+
+    def ok(req):
+        assert req.url.path == "/api/auth/staff/login"
+        return httpx.Response(200, json={"token": "T"})
+
+    async def run(handler):
+        async with httpx.AsyncClient(base_url="http://x", transport=httpx.MockTransport(handler)) as api:
+            return await sign_in(api)
+
+    assert asyncio.run(run(ok)) == "T"
+    assert asyncio.run(run(lambda req: httpx.Response(401))) is None

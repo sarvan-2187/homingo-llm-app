@@ -4,6 +4,24 @@ The backend serves JSON on port 8000. FastAPI's interactive reference is at `htt
 Staff endpoints answer only localhost unless `BOLO_LAN_DASHBOARD=1`; photo-upload pages (`/u/...`) are open
 to phones on the network.
 
+## Sign-in and applicants
+
+| Endpoint | Who | Purpose |
+|---|---|---|
+| `POST /api/auth/staff/login` | anyone | `{email, password}` -> `{token, role, org_id, org_name}` |
+| `POST /api/auth/applicant/code` | anyone | Send a one-time code by SMS (demo numbers: none sent). 503 if no SMS channel. |
+| `POST /api/auth/applicant/login` | anyone | `{phone, code}` -> `{token, phone}` |
+| `GET /api/auth/me`, `POST /api/auth/logout`, `GET /api/auth/demo` | | Current user, sign out, demo accounts |
+| `GET /api/public/directory` | anyone | Organisations, open forms, keypad numbers on the menu line |
+| `GET /api/me/applications`, `GET /api/me/applications/{id}/pdf` | applicant | Own applications only |
+| `POST /api/me/delete` | applicant | Without `code`: sends a code. With `code`: deletes everywhere. |
+| `PUT /api/calls/{id}/status` | staff | `{status, reason?}`; texts the applicant |
+| `PUT /api/forms/{id}/listed` | staff | Open or close a form on the menu and Apply page |
+| `GET /api/calls/{id}/brief` | voice bot | form, status, language, pace (no answers) |
+
+Staff routes take `Authorization: Bearer <token>`; WebSockets take `?token=`. Staff see only their organisation.
+Changing the shared line (`PUT /api/active-form`, `/api/active-language`) is super-admin only.
+
 ## Calls
 
 | Method and path | Body | What it does |

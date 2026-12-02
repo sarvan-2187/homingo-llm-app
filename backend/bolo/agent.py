@@ -13,7 +13,7 @@ from typing import Any, AsyncIterator
 from .lang import guess_language
 from .pace import is_confused
 from .llm import AllProvidersFailed, Final, Router, TextDelta, router_from_env
-from .prompts import build_system_prompt
+from .prompts import BREVITY_RULE, build_system_prompt, language_rule
 from .session import CallSession
 from .tools import TOOLS, run_tool
 
@@ -94,7 +94,8 @@ class Agent:
         system = (self.system + f"\n\nToday is {today:%A %d %B %Y} ({today.isoformat()}). Use it for words like "
                   "'today', 'kal', 'parso', 'next Monday'."
                   + "\n\nCURRENT FORM STATE (trust this over older messages):\n"
-                  + (self.state_fn() if self.state_fn else self.session.state_summary()))
+                  + (self.state_fn() if self.state_fn else self.session.state_summary())
+                  + language_rule(self.session.language) + BREVITY_RULE)
         if self.session.pace == "simple":
             system += ("\n\nSIMPLE MODE: the caller seems confused. Use very short sentences and the simplest words. "
                        "Repeat the question differently and give one small example of the kind of answer expected "
@@ -177,6 +178,7 @@ class Agent:
         held = ""
         spoken: list[str] = []
         saved_this_turn = False
+        status_read = False  # statuses of other applications are spoken, never kept in this call's record
         note = ""
         for _ in range(MAX_TOOL_ROUNDS):
             final = Final("")
@@ -201,6 +203,7 @@ class Agent:
             self.history.append({"role": "assistant", "text": final.text, "tool_calls": final.tool_calls})
             if final.tool_calls:
                 saved_this_turn |= any(tc.name == "set_field" for tc in final.tool_calls)
+                status_read |= any(tc.name == "check_status" for tc in final.tool_calls)
                 held = "".join(round_text) or held
                 results = [{"id": tc.id, "name": tc.name, "content": self.tool_runner(self.session, tc.name, tc.args)}
                            for tc in final.tool_calls]
@@ -232,6 +235,8 @@ class Agent:
             yield line
 
         text = "".join(spoken).strip()
+        if text and status_read:
+            text = "[Status of the caller's earlier applications read out; not kept in this record]"
         if text:
             self.session.add_line("agent", text, lang=self.session.language)
 

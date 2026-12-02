@@ -11,7 +11,7 @@ from typing import AsyncIterator, Literal
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, Response, StreamingResponse
 from pydantic import BaseModel
@@ -21,9 +21,11 @@ from .llm import Router, router_from_env
 from .events import ALL, bus
 from .notify import alert as send_alert
 from .outputs import render_pdf, send_receipt
-from .schema import BUILDER_FORM, FormSchema, get_active_form_id, get_active_language, set_active_language, list_forms, load_form, set_active_form_id
+from .schema import BUILDER_FORM, MENU_FORM, FormSchema, get_active_form_id, get_active_language, set_active_language, list_forms, load_form, set_active_form_id
 from .session import CallSession
 from .store import Store
+from . import auth
+from .accounts import Principal
 
 load_dotenv()
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -43,6 +45,7 @@ class LiveCall:
 class State:
     store: Store
     calls: dict[str, LiveCall]
+    accounts: "Accounts"  # noqa: F821 - set in lifespan
     router: Router | None = None            # conversation (strongest models first)
     translate_router: Router | None = None  # dashboard translation (can be cheaper/faster providers)
 
@@ -64,20 +67,46 @@ def get_translate_router() -> Router:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    from . import auth
+    from .accounts import Accounts
+
     state.store = Store()
     state.calls = {}
+    state.accounts = auth.accounts = Accounts(state.store.db)
+    demo_accounts = os.getenv("BOLO_DEMO_ACCOUNTS", "1") != "0"  # 0 on any real deployment
+    state.accounts.demo = demo_accounts
+    state.accounts.seed_demo(staff=demo_accounts)
+    if os.getenv("BOLO_DEMO_DATA", "1") != "0":  # demo applications for the demo applicant numbers
+        from .demo import seed_demo_calls
+
+        seed_demo_calls(state.store)
+    from .applicants import ApplicantService
+
+    def forget_in_memory(call_id: str) -> None:
+        """A call kept in memory must not save the deleted answers back: wipe it and save the stub."""
+        c = state.calls.get(call_id)
+        if c and c.session.status != "deleted":
+            c.session.wipe_deleted()
+            state.store.save(c.session)
+
+    state.applicants = ApplicantService(state.store, state.accounts, on_deleted=forget_in_memory)
     watcher = asyncio.create_task(_watch_loop())
     yield
     watcher.cancel()
 
 
 LOOPBACK = {"127.0.0.1", "::1", "localhost", "testclient"}
+# Open to phones and laptops on the network: ID photo pages, the public directory, sign-in, "My applications".
+PUBLIC_PREFIXES = ("/u/", "/api/public/", "/api/auth/", "/api/me/")
 
 
-def lan_allowed(host: str | None, path: str) -> bool:
+def lan_allowed(host: str | None, path: str, forwarded: bool = False) -> bool:
     """The backend listens on the LAN only so phones can open ID-photo pages. Everything else
     (call data, officer actions, deletes, websockets) is for this machine unless BOLO_LAN_DASHBOARD=1."""
-    return (host in LOOPBACK) or path.startswith("/u/") or os.getenv("BOLO_LAN_DASHBOARD") == "1"
+    if forwarded:  # came through a tunnel (cloudflared): only the ID photo pages are meant for the internet
+        return path.startswith("/u/")
+    return ((host in LOOPBACK) or path.startswith(PUBLIC_PREFIXES)
+            or os.getenv("BOLO_LAN_DASHBOARD") == "1")
 
 
 class LanGuard:
@@ -89,7 +118,9 @@ class LanGuard:
     async def __call__(self, scope, receive, send):
         if scope["type"] in ("http", "websocket"):
             host = (scope.get("client") or (None,))[0]
-            if not lan_allowed(host, scope.get("path", "")):
+            names = {k.lower() for k, _ in scope.get("headers", [])}
+            forwarded = bool(names & {b"cf-connecting-ip", b"x-forwarded-for", b"forwarded"})
+            if not lan_allowed(host, scope.get("path", ""), forwarded):
                 if scope["type"] == "websocket":
                     await send({"type": "websocket.close", "code": 1008})
                     return
@@ -203,6 +234,11 @@ async def _run_turn(c: LiveCall, gen: AsyncIterator[str], out: asyncio.Queue) ->
         try:
             async for chunk in gen:
                 out.put_nowait(chunk)
+            if getattr(c.session, "pending_form", None):  # menu line: the caller just picked a form
+                _swap_to_form(c)
+                out.put_nowait(" ")
+                async for chunk in c.agent.greet():
+                    out.put_nowait(chunk)
         except Exception as exc:
             log.exception("agent error")
             bus.publish(c.session.id, {"type": "error", "call_id": c.session.id, "error": str(exc)})
@@ -221,6 +257,169 @@ async def _stream(c: LiveCall, gen: AsyncIterator[str]) -> AsyncIterator[bytes]:
         yield chunk.encode()
 
 
+# ---------------- sign-in ----------------
+class StaffLogin(BaseModel):
+    email: str
+    password: str
+
+
+class PhoneOnly(BaseModel):
+    phone: str
+    lang: str | None = None
+
+
+class PhoneCode(BaseModel):
+    phone: str
+    code: str
+
+
+def _org_name(org_id: str | None) -> str | None:
+    o = state.accounts.org(org_id)
+    return o["name"] if o else None
+
+
+@app.post("/api/auth/staff/login")
+def staff_login(body: StaffLogin) -> dict:
+    tok = state.accounts.login_staff(body.email, body.password)
+    if not tok:
+        raise HTTPException(401, "Wrong email or password")
+    p = state.accounts.principal(tok)
+    return {"token": tok, "role": p.kind, "org_id": p.org_id, "org_name": _org_name(p.org_id), "email": p.email}
+
+
+@app.post("/api/auth/applicant/code")
+def applicant_code(body: PhoneOnly) -> dict:
+    out = state.accounts.send_code(body.phone, "login", body.lang)
+    if out.get("error") == "too_many":
+        raise HTTPException(429, "Too many codes. Try again in an hour.")
+    if out.get("error") == "not_sent":
+        raise HTTPException(503, "SMS is not set up on this server, so no code was sent. Use a demo number, "
+                                 "or connect an SMS gateway (see docs). For testing, the code is in the backend log.")
+    if out.get("error"):
+        raise HTTPException(422, "Enter a 10-digit mobile number")
+    return out
+
+
+@app.post("/api/auth/applicant/login")
+def applicant_login(body: PhoneCode) -> dict:
+    from .accounts import norm_phone
+
+    tok = state.accounts.login_applicant(body.phone, body.code)
+    if not tok:
+        raise HTTPException(401, "Wrong or expired code")
+    return {"token": tok, "phone": norm_phone(body.phone)}
+
+
+@app.get("/api/auth/me")
+def auth_me(request: Request) -> dict:
+    from . import auth
+
+    p = auth.current(request)
+    if p is None:
+        raise HTTPException(401, "Not signed in")
+    return {**p.as_dict(), "org_name": _org_name(p.org_id)}
+
+
+@app.post("/api/auth/logout")
+def auth_logout(request: Request) -> dict:
+    from . import auth
+
+    state.accounts.logout(auth.bearer(request))
+    return {"ok": True}
+
+
+@app.get("/api/auth/demo")
+def auth_demo() -> dict:
+    """Demo accounts shown on the sign-in page. These credentials work only for demo accounts."""
+    from . import accounts as A
+
+    if not state.accounts.demo:
+        return {"staff": [], "password": None, "applicants": [], "code": None}
+    return {"staff": [{"email": e, "org_id": o, "org_name": A.DEMO_ORGS[o], "role": r}
+                      for e, (o, r) in A.DEMO_STAFF.items()],
+            "password": A.DEMO_PASSWORD, "applicants": list(A.DEMO_APPLICANTS), "code": A.DEMO_CODE}
+
+
+# ---------------- public directory and "My applications" ----------------
+def _keep_ready(f: FormSchema) -> list[str]:
+    def nice(x: str) -> str:
+        return {"aadhaar": "Aadhaar", "voter_id": "Voter ID", "any_photo_id": "any photo ID",
+                "pan": "PAN card"}.get(x, x.replace("_", " ").capitalize())
+
+    out = [nice(d.type) + (f" (or {', '.join(nice(a) for a in d.accept)})" if d.accept else "") for d in f.documents]
+    return out + ["Your mobile number"]
+
+
+@app.get("/api/public/directory")
+def public_directory() -> dict:
+    """Organisations and their open forms, for /apply (and for helpers at a CSC). No call data."""
+    from . import menu
+    from .schema import LINE_LANGUAGES
+
+    digits = {f.form_id: i for i, f in enumerate(menu.menu_forms(), 1)}  # keypad number on the menu line
+    by_org: dict[str, list[dict]] = {}
+    for f in list_forms():
+        if f.form_id.startswith("__"):
+            continue
+        by_org.setdefault(f.org_id, []).append({
+            "form_id": f.form_id, "title": f.title, "organisation": f.organisation, "category": f.category,
+            "description": f.description, "brand": f.brand.model_dump(),
+            "languages": [lang for lang in LINE_LANGUAGES if lang != "ask"],
+            "questions": [x.label for x in f.fields], "keep_ready": _keep_ready(f),
+            "menu_digit": digits.get(f.form_id)})
+    orgs = [{"org_id": oid, "name": _org_name(oid) or oid, "forms": fs} for oid, fs in by_org.items()]
+    return {"phone": os.getenv("BOLO_PHONE") or None, "line": get_active_form_id(),
+            "orgs": sorted(orgs, key=lambda o: o["name"].lower())}
+
+
+@app.get("/api/public/track/{reference}")
+def track_reference(reference: str) -> dict:
+    """Status of an application by the reference in the SMS receipt. Status only: no answers, no numbers."""
+    out = state.applicants.track(reference)
+    if not out:
+        raise HTTPException(404, "No application with that reference")
+    return out
+
+
+@app.get("/api/me/applications")
+def my_applications(p: Principal = Depends(auth.applicant)) -> list[dict]:
+    return [{**a, "pdf_url": f"/api/me/applications/{a['call_id']}/pdf"}
+            for a in state.applicants.applications(p.phone)]
+
+
+@app.get("/api/me/applications/{call_id}/pdf")
+def my_application_pdf(call_id: str, p: Principal = Depends(auth.applicant)) -> Response:
+    from .outputs import render_snapshot_pdf
+
+    if call_id not in {a["call_id"] for a in state.applicants.applications(p.phone)}:
+        raise HTTPException(404, f"No application {call_id}")
+    c = state.calls.get(call_id)
+    pdf = render_pdf(c.session) if c else render_snapshot_pdf(state.store.load_snapshot(call_id))
+    return Response(pdf, media_type="application/pdf",
+                    headers={"Content-Disposition": f'inline; filename="{call_id}.pdf"'})
+
+
+class DeleteRequest(BaseModel):
+    code: str | None = None
+    lang: str | None = None
+
+
+@app.post("/api/me/delete")
+def my_delete(body: DeleteRequest, p: Principal = Depends(auth.applicant)) -> dict:
+    """Delete my data: first call sends a code by SMS, second call with the code deletes everything."""
+    if not body.code:
+        out = state.applicants.start_delete(p.phone, body.lang)
+        if out.get("error") == "too_many":
+            raise HTTPException(429, "Too many codes. Try again in an hour.")
+        if out.get("error") == "not_sent":
+            raise HTTPException(503, "SMS is not set up on this server, so no code was sent.")
+        return {"sent": out["sent"], "count": out["count"]}
+    out = state.applicants.confirm_delete(p.phone, body.code, body.lang)
+    if out.get("error"):
+        raise HTTPException(422, "Wrong or expired code. Nothing was deleted.")
+    return out
+
+
 # ---------------- forms ----------------
 @app.get("/api/health")
 def health() -> dict:
@@ -234,11 +433,39 @@ def llm_status() -> dict:
 
 
 @app.get("/api/forms")
-def forms() -> list[dict]:
+def forms(p: Principal = Depends(auth.staff)) -> list[dict]:
+    """Super-admin: every listed form. Staff: their organisation's forms, unlisted ones too (to re-list)."""
     active = get_active_form_id()
+    mine = list_forms() if p.kind == "superadmin" else [f for f in list_forms(include_hidden=True)
+                                                        if f.org_id == p.org_id]
     return [{"form_id": f.form_id, "title": f.title, "organisation": f.organisation, "category": f.category,
-             "brand": f.brand.model_dump(), "fields": len(f.fields), "active": f.form_id == active}
-            for f in list_forms()]
+             "brand": f.brand.model_dump(), "fields": len(f.fields), "active": f.form_id == active,
+             "org_id": f.org_id, "listed": f.listed}
+            for f in mine]
+
+
+def _own_form(form_id: str, p: Principal) -> FormSchema:
+    """The form, if this staff member's organisation owns it (404 otherwise, so ids do not leak)."""
+    try:
+        f = load_form(form_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    if not auth.can_see(p, f.org_id):
+        raise HTTPException(404, f"No form {form_id}")
+    return f
+
+
+class Listed(BaseModel):
+    listed: bool
+
+
+@app.put("/api/forms/{form_id}/listed")
+def set_listed(form_id: str, body: Listed, p: Principal = Depends(auth.staff)) -> dict:
+    """Open or close a form on the menu line and the public /apply directory."""
+    _own_form(form_id, p)
+    _update_form_json(form_id, listed=body.listed)
+    bus.publish(ALL, {"type": "forms_changed", "call_id": "", "form_id": form_id, "org_id": load_form(form_id).org_id})
+    return {"form_id": form_id, "listed": body.listed}
 
 
 @app.get("/api/forms/{form_id}/pdf")
@@ -314,7 +541,7 @@ class FromUrl(BaseModel):
 
 
 @app.post("/api/forms/from-url")
-async def form_from_url(body: FromUrl) -> dict:
+async def form_from_url(body: FromUrl, p: Principal = Depends(auth.staff)) -> dict:
     """Paste a link, get a phone line: Olostep reads the page, Bolo publishes it as the live phone form."""
     from .fromurl import form_from_url as build
     from .olostep import OlostepError
@@ -323,23 +550,28 @@ async def form_from_url(body: FromUrl) -> dict:
 
     if not body.url.startswith(("http://", "https://")):
         raise HTTPException(422, "Enter a full web address starting with https://")
+    org_id = p.org_id or "bolo"
+    organisation = body.organisation or (_org_name(org_id) if p.kind != "superadmin" else None)
+    live_now = p.kind == "superadmin"  # only the super-admin changes the shared line
     if formimport.form_kind(body.url):  # Tally / Google Forms: read the real form and type into it live
         try:
-            out = await asyncio.to_thread(formimport.import_form, body.url, body.organisation)
+            out = await asyncio.to_thread(formimport.import_form, body.url, organisation, org_id, live_now)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         except httpx.HTTPError as exc:
             raise HTTPException(502, f"Could not open the form: {exc}") from exc
-        bus.publish(ALL, {"type": "active_form", "call_id": "", "form_id": out["form_id"]})
+        if live_now:
+            bus.publish(ALL, {"type": "active_form", "call_id": "", "form_id": out["form_id"]})
         return out
     client = _olostep_or_400()
     try:
-        out = await build(body.url, body.organisation, client, get_router())
+        out = await build(body.url, organisation, client, get_router(), org_id=org_id, make_live=live_now)
     except OlostepError as exc:
         raise HTTPException(502, f"Olostep: {exc}") from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    bus.publish(ALL, {"type": "active_form", "call_id": "", "form_id": out["form_id"]})
+    if live_now:
+        bus.publish(ALL, {"type": "active_form", "call_id": "", "form_id": out["form_id"]})
     return out
 
 
@@ -348,12 +580,9 @@ class TargetUpdate(BaseModel):
 
 
 @app.put("/api/forms/{form_id}/target")
-def set_target(form_id: str, body: TargetUpdate) -> dict:
+def set_target(form_id: str, body: TargetUpdate, p: Principal = Depends(auth.staff)) -> dict:
     """Allow Bolo to press Submit on the real form. Only for forms the team owns."""
-    try:
-        f = load_form(form_id)
-    except KeyError as exc:
-        raise HTTPException(404, str(exc)) from exc
+    f = _own_form(form_id, p)
     if not f.target:
         raise HTTPException(422, "This form was not imported from a real web form.")
     _update_form_json(form_id, target={**f.target, "allow_submit": body.allow_submit})
@@ -374,15 +603,12 @@ def _olostep_or_400():
 
 
 @app.post("/api/forms/{form_id}/learn")
-async def learn(form_id: str, body: LearnRequest) -> dict:
+async def learn(form_id: str, body: LearnRequest, p: Principal = Depends(auth.staff)) -> dict:
     """Fetch the organisation's pages with Olostep (before calls) and store them as knowledge."""
     from . import kb
     from .olostep import OlostepError
 
-    try:
-        f = load_form(form_id)
-    except KeyError as exc:
-        raise HTTPException(404, str(exc)) from exc
+    f = _own_form(form_id, p)
     urls = body.urls or f.knowledge_urls or ([f.source_url] if f.source_url else [])
     if not urls:
         raise HTTPException(422, "No website known for this form: send urls")
@@ -403,9 +629,10 @@ async def learn(form_id: str, body: LearnRequest) -> dict:
 
 
 @app.get("/api/forms/{form_id}/knowledge")
-def knowledge(form_id: str) -> dict:
+def knowledge(form_id: str, p: Principal = Depends(auth.staff)) -> dict:
     from . import kb
 
+    _own_form(form_id, p)
     return kb.status(form_id)
 
 
@@ -428,7 +655,8 @@ def _update_form_json(form_id: str, **changes) -> None:
 
 
 @app.put("/api/forms/{form_id}/watch")
-def set_watch(form_id: str, body: WatchUrl) -> dict:
+def set_watch(form_id: str, body: WatchUrl, p: Principal = Depends(auth.staff)) -> dict:
+    _own_form(form_id, p)
     if not body.url.startswith(("http://", "https://")):
         raise HTTPException(422, "Enter a full web address starting with https://")
     _update_form_json(form_id, watch_url=body.url)
@@ -444,9 +672,10 @@ async def _run_watch(form_id: str) -> dict:
 
 
 @app.post("/api/forms/{form_id}/watch/check")
-async def check_watch(form_id: str) -> dict:
+async def check_watch(form_id: str, p: Principal = Depends(auth.staff)) -> dict:
     from .olostep import OlostepError
 
+    _own_form(form_id, p)
     try:
         return await _run_watch(form_id)
     except HTTPException:
@@ -494,7 +723,7 @@ def active_form() -> dict:
 
 
 @app.put("/api/active-form")
-def put_active_form(body: ActiveForm) -> dict:
+def put_active_form(body: ActiveForm, p: Principal = Depends(auth.superadmin)) -> dict:
     try:
         set_active_form_id(body.form_id)
     except KeyError as exc:
@@ -544,7 +773,7 @@ def active_language() -> dict:
 
 
 @app.put("/api/active-language")
-def put_active_language(body: LineLanguage) -> dict:
+def put_active_language(body: LineLanguage, p: Principal = Depends(auth.superadmin)) -> dict:
     try:
         set_active_language(body.language)
     except ValueError as exc:
@@ -557,26 +786,97 @@ def start_call(body: StartCall) -> dict:
     body.greeting_language = body.greeting_language or get_active_language()
     if (body.form_id or get_active_form_id()) == BUILDER_FORM:
         return _start_builder(body)
+    if (body.form_id or get_active_form_id()) == MENU_FORM:
+        return _start_menu(body)
     try:
         f = load_form(body.form_id or get_active_form_id())
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
     s = CallSession(f, caller=body.caller, channel=body.channel)
     _wire_resume(s)
-    if body.caller:  # known number (SIP caller ID): pick up an unfinished application right away
-        snap = state.store.find_resumable(body.caller, f.form_id)
-        if snap:
-            s.import_confirmed(snap)
-            s.on_resumed(snap["id"])
-            name = next((x["value"] for x in snap["fields"] if x["id"] == "full_name" and x["confirmed"]), None)
-            nxt = s.next_field()
-            s.add_note("Welcome back the caller" + (f" by name ({name})" if name else "") + ": tell them you "
-                       "kept their earlier answers" + (f" and continue with {f.field(nxt).label}." if nxt else "."))
+    s.applicants = state.applicants  # status and delete-my-data by phone
+    _resume_on_start(s)
     c = LiveCall(session=s, agent=Agent(s, get_router(), greeting_language=body.greeting_language))
     state.calls[s.id] = c
     state.store.add(s)
-    bus.publish(ALL, {"type": "call_started", "call_id": s.id, "snapshot": s.snapshot()})
+    bus.publish(ALL, {"type": "call_started", "call_id": s.id, "org_id": f.org_id, "snapshot": s.snapshot()})
     return {"call_id": s.id, "snapshot": s.snapshot()}
+
+
+def _resume_on_start(s: CallSession) -> None:
+    """Known number (SIP caller ID): pick up an unfinished application right away."""
+    from .tools import consent_required
+
+    if not s.caller:
+        return
+    snap = state.store.find_resumable(s.caller, s.form.form_id, exclude_id=s.id)
+    if not snap:
+        return
+
+    def resume() -> None:
+        s.import_confirmed(snap)
+        s.on_resumed(snap["id"])
+        name = next((x["value"] for x in snap["fields"] if x["id"] == "full_name" and x["confirmed"]), None)
+        nxt = s.next_field()
+        s.add_note("Welcome back the caller" + (f" by name ({name})" if name else "") + ": tell them you "
+                   "kept their earlier answers" + (f" and continue with {s.form.field(nxt).label}." if nxt else "."))
+
+    if consent_required():
+        s.after_consent = resume  # nothing is copied before the caller agrees; a no leaves it resumable
+    else:
+        resume()
+
+
+MENU_EXTRA_TOOLS = ("check_status", "delete_my_data", "set_language", "handoff_to_human", "end_call")
+
+
+def _start_menu(body: StartCall) -> dict:
+    """The shared Bolo number: the caller picks a form; the call then continues on that form."""
+    import json as _json
+
+    from . import menu
+    from .tools import TOOLS, run_tool
+
+    form = FormSchema(form_id=MENU_FORM, title="Bolo", organisation="Bolo", listed=False, org_id="bolo")
+    s = CallSession(form, caller=body.caller, channel=body.channel)
+    s.applicants = state.applicants
+    s.line_language = body.greeting_language
+
+    def runner(sess: CallSession, name: str, args: dict) -> str:
+        if name == "pick_form":
+            fs = menu.menu_forms()
+            f = menu.match_choice(str(args.get("choice", "")), fs)
+            if f is not None:
+                sess.pending_form = f.form_id
+            return _json.dumps(menu.pick_result(f, fs), ensure_ascii=False)
+        return run_tool(sess, name, args)
+
+    tools = menu.MENU_TOOLS + [t for t in TOOLS if t["name"] in MENU_EXTRA_TOOLS]
+    agent = Agent(s, get_router(), greeting_language=body.greeting_language, tools=tools,
+                  system=menu.menu_system(body.greeting_language), tool_runner=runner,
+                  state_fn=lambda: "Menu: the caller has not chosen a form yet.")
+    state.calls[s.id] = LiveCall(session=s, agent=agent)
+    state.store.add(s)
+    bus.publish(ALL, {"type": "call_started", "call_id": s.id, "org_id": "bolo", "snapshot": s.snapshot()})
+    return {"call_id": s.id, "snapshot": s.snapshot()}
+
+
+def _swap_to_form(c: LiveCall) -> None:
+    """Menu choice made: same call id, caller and transcript; a fresh session and agent on the chosen form."""
+    old = c.session
+    f = load_form(old.pending_form)
+    s = CallSession(f, caller=old.caller, channel=old.channel)
+    # The menu talk (which may include other organisations' statuses) is not kept on this organisation's call.
+    s.id, s.started_at, s.language = old.id, old.started_at, old.language
+    _wire_resume(s)
+    s.applicants = state.applicants
+    _resume_on_start(s)
+    c.session = s
+    c.agent = Agent(s, get_router(), greeting_language=old.language or getattr(old, "line_language", None)
+                    or get_active_language())
+    state.store.live[s.id] = s
+    state.store.save(s)
+    bus.publish(ALL, {"type": "call_started", "call_id": s.id, "org_id": f.org_id, "snapshot": s.snapshot()})
 
 
 def _wire_resume(s: CallSession) -> None:
@@ -594,16 +894,77 @@ def _wire_resume(s: CallSession) -> None:
 
 
 @app.get("/api/calls")
-def calls() -> list[dict]:
-    return state.store.list_calls()
+def calls(p: Principal = Depends(auth.staff)) -> list[dict]:
+    return state.store.list_calls(org_id=auth.scope(p))
 
 
 @app.get("/api/calls/{call_id}")
-def call(call_id: str) -> dict:
-    snap = state.store.load_snapshot(call_id)
+def call(call_id: str, p: Principal = Depends(auth.staff)) -> dict:
+    snap = state.store.load_snapshot(call_id, org_id=auth.scope(p))
     if not snap:
         raise HTTPException(404, f"No call {call_id}")
     return snap
+
+
+class OrgStatus(BaseModel):
+    status: Literal["received", "under_review", "approved", "needs_document", "rejected"]
+    reason: str | None = None
+
+
+def _snapshot_phone(snap: dict) -> str | None:
+    """Applicant's number on a saved call: the phone answer, else the first phone question, else caller ID."""
+    fields = snap.get("fields", [])
+    for f in fields:
+        if f.get("id") == "phone" and f.get("value"):
+            return f["value"]
+    for f in fields:
+        if f.get("type") == "phone" and f.get("value"):
+            return f["value"]
+    return snap.get("caller")
+
+
+@app.put("/api/calls/{call_id}/status")
+def set_status(call_id: str, body: OrgStatus, p: Principal = Depends(auth.staff)) -> dict:
+    """Staff decision on a submitted application; the applicant gets an SMS in their language."""
+    from . import notify, sms
+
+    snap = state.store.load_snapshot(call_id, org_id=auth.scope(p))
+    if not snap:
+        raise HTTPException(404, f"No call {call_id}")
+    if snap.get("status") != "submitted":
+        raise HTTPException(409, "Only submitted applications get a status")
+    reason = (body.reason or "").strip() or None
+    if body.status == "needs_document" and not reason:
+        raise HTTPException(422, "Say which document is needed")
+    snap = state.store.set_org_status(call_id, body.status, reason, p.email)
+    to = _snapshot_phone(snap)
+    org = _org_name(snap.get("org_id")) or "Bolo"
+    from .accounts import DEMO_APPLICANTS, norm_phone
+
+    text = sms.status_text(snap.get("language"), org, snap.get("reference"), body.status, reason)
+    if not to:
+        out = {"sent": False, "reason": "no phone number", "body": text}
+    elif norm_phone(to) in DEMO_APPLICANTS:  # demo numbers never get a real SMS
+        out = {"sent": False, "reason": "demo number: not sent, shown here", "body": text}
+    else:
+        out = notify.deliver(to, text, snap.get("reference"))
+    bus.publish(call_id, {"type": "status", "call_id": call_id, "org_id": snap.get("org_id"),
+                          "status": body.status, "reason": reason, "history": snap.get("status_history", [])})
+    return {"status": body.status, "sms": out}
+
+
+@app.get("/api/calls/{call_id}/brief")
+def call_brief(call_id: str) -> dict:
+    """What the voice bot needs between turns. No answers, so it needs no sign-in."""
+    snap = state.store.load_snapshot(call_id)
+    if not snap:
+        raise HTTPException(404, f"No call {call_id}")
+    return {k: snap.get(k) for k in ("id", "form_id", "status", "language", "pace")}
+
+
+def _check_call_org(call_id: str, p: Principal) -> None:
+    if p.kind != "superadmin" and state.store.call_org(call_id) != p.org_id:
+        raise HTTPException(404, f"No call {call_id}")
 
 
 @app.post("/api/calls/{call_id}/greet")
@@ -655,8 +1016,9 @@ class OfficerAction(BaseModel):
 
 
 @app.post("/api/calls/{call_id}/officer")
-def officer_action(call_id: str, body: OfficerAction) -> dict:
+def officer_action(call_id: str, body: OfficerAction, p: Principal = Depends(auth.staff)) -> dict:
     """A human officer steers a live call: re-check a field, or pass a message through the agent."""
+    _check_call_org(call_id, p)
     c = state.calls.get(call_id)
     if not c:
         raise HTTPException(404, f"No live call {call_id}")
@@ -681,21 +1043,26 @@ def officer_action(call_id: str, body: OfficerAction) -> dict:
 
 
 @app.delete("/api/calls/{call_id}")
-def delete_call(call_id: str) -> dict:
+def delete_call(call_id: str, p: Principal = Depends(auth.staff)) -> dict:
     """Remove a call record (test calls, mistakes). A live call is ended first."""
+    _check_call_org(call_id, p)
+    org_id = state.store.call_org(call_id)
     c = state.calls.pop(call_id, None)
     if c and c.session.status == "active":
         c.session.end()
     if not state.store.delete(call_id) and not c:
         raise HTTPException(404, f"No call {call_id}")
-    bus.publish(ALL, {"type": "deleted", "call_id": call_id})
+    bus.publish(ALL, {"type": "deleted", "call_id": call_id, "org_id": org_id})
     return {"deleted": call_id}
 
 
 @app.get("/api/calls/{call_id}/pdf")
-def call_pdf(call_id: str) -> Response:
+def call_pdf(call_id: str, p: Principal = Depends(auth.staff)) -> Response:
     from .outputs import render_snapshot_pdf
 
+    _check_call_org(call_id, p)
+    if (state.store.load_snapshot(call_id) or {}).get("status") in ("deleted", "declined"):
+        raise HTTPException(404, "Nothing kept for this call")
     c = state.calls.get(call_id)
     if c:
         pdf = render_pdf(c.session)
@@ -787,12 +1154,40 @@ def put_public_url(body: PublicUrl) -> dict:
 
 
 # ---------------- live events ----------------
+def _event_org(ev: dict) -> str | None:
+    if ev.get("org_id"):
+        return ev["org_id"]
+    if ev.get("call_id"):
+        return state.store.call_org(ev["call_id"])
+    if ev.get("form_id"):
+        try:
+            return load_form(ev["form_id"]).org_id
+        except KeyError:
+            return None
+    return None
+
+
+def _event_visible(p: Principal, ev: dict) -> bool:
+    if p.kind == "superadmin" or ev.get("type") == "active_form":
+        return True
+    return _event_org(ev) == p.org_id
+
+
 async def _pump(ws: WebSocket, topic: str) -> None:
+    p = auth.ws_principal(ws.query_params.get("token"))
+    if p is None:
+        await ws.close(code=1008)
+        return
+    if topic != ALL and not _event_visible(p, {"call_id": topic}):
+        await ws.close(code=1008)
+        return
     await ws.accept()
     q = bus.subscribe(topic)
     try:
         while True:
-            await ws.send_json(await q.get())
+            ev = await q.get()
+            if _event_visible(p, ev):
+                await ws.send_json(ev)
     except (WebSocketDisconnect, RuntimeError):
         pass
     finally:
