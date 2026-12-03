@@ -70,6 +70,9 @@ async def lifespan(app: FastAPI):
     from . import auth
     from .accounts import Accounts
 
+    if os.getenv("BOLO_HOSTED") == "1" and not auth.enabled():
+        raise RuntimeError("BOLO_HOSTED=1 needs sign-in: remove BOLO_AUTH=0 before going public.")
+
     state.store = Store()
     state.calls = {}
     state.accounts = auth.accounts = Accounts(state.store.db)
@@ -103,6 +106,8 @@ PUBLIC_PREFIXES = ("/u/", "/api/public/", "/api/auth/", "/api/me/")
 def lan_allowed(host: str | None, path: str, forwarded: bool = False) -> bool:
     """The backend listens on the LAN only so phones can open ID-photo pages. Everything else
     (call data, officer actions, deletes, websockets) is for this machine unless BOLO_LAN_DASHBOARD=1."""
+    if os.getenv("BOLO_HOSTED") == "1":  # on a host like Render every request comes through its proxy;
+        return True                         # sign-in (BOLO_AUTH, required in this mode) guards staff pages
     if forwarded:  # came through a tunnel (cloudflared): only the ID photo pages are meant for the internet
         return path.startswith("/u/")
     return ((host in LOOPBACK) or path.startswith(PUBLIC_PREFIXES)

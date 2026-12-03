@@ -29,8 +29,7 @@ set each application's status, and the applicant gets an SMS in their language.
 
 - **Demo video:** _add your link here (YouTube, Loom or Google Drive)_
 - **Live link:** _optional, add it here if you deploy_
-- Docs: [Architecture](docs/ARCHITECTURE.md) · [Demo runbook](docs/DEMO.md) ·
-  [Configuration](docs/CONFIGURATION.md) · [API](docs/API.md)
+- Docs: [Architecture](docs/ARCHITECTURE.md) · [Configuration](docs/CONFIGURATION.md) · [API](docs/API.md)
 
 <p align="center">
   <img src="docs/images/landing.jpg" alt="Bolo landing page" width="49%">
@@ -148,11 +147,6 @@ On a phone on the same Wi-Fi, install Linphone, add the SIP account from
 `voice/asterisk/mac/softphones.txt`, then dial **9595** (applicants), **4444** (organisations) or a
 form's code. Run `up.sh` again after changing networks, and `up.sh stop` to stop.
 
-**Demo accounts** (also shown on the sign-in page; they work only as demo accounts):
-- Organisations: `admin@swiftdrop.demo`, `admin@nesteasy.demo`, `admin@skillup.demo`, super-admin
-  `super@bolo.demo`. Password `bolo-demo`.
-- Applicants: `9000000001` and `9000000002`, code `123456`. No real SMS is ever sent to them.
-
 **Tests:** `cd backend && uv run pytest` · `cd voice && uv run pytest` · `cd filler && uv run pytest` ·
 `cd frontend && npx tsc --noEmit && npm run lint`. All run offline with fake AI providers.
 
@@ -163,6 +157,26 @@ uv run --extra linux bot.py                    # STT_ENGINE=whisper
 cd asterisk && docker compose up -d && cd .. && ./run_sip.sh
 ```
 For a real phone number, add a SIP trunk in `voice/asterisk/config/pjsip.conf`.
+
+## Deploy (free: Render + Vercel, no card)
+
+This puts the website, sign-in, dashboards, Forms, Apply and Track online. Phone and browser calls need
+a server that can carry call audio (UDP); run calls from a laptop.
+
+1. **Backend on Render.** Render → New → **Blueprint** → choose this repository. It reads `render.yaml`
+   and creates `bolo-backend` (free, Singapore). Fill in the empty values:
+   - `GEMINI_API_KEY` and/or `GROQ_API_KEY` (at least one), `OLOSTEP_API_KEY`, `CRUSTDATA_API_KEY` (optional)
+   - `BOLO_PUBLIC_URL`: the service's address, e.g. `https://bolo-backend.onrender.com`
+   - `BOLO_CORS`: your Vercel address from step 2 (add it after step 2, then redeploy)
+2. **Website on Vercel.** Vercel → Add New → Project → this repository, **Root Directory `frontend`**.
+   Environment variables:
+   - `NEXT_PUBLIC_BOLO_API_URL` = the Render address
+   - `NEXT_PUBLIC_BOLO_VOICE_URL` = empty (hides "Call in browser")
+3. Open the Vercel address, sign in on `/login`, and check `/apply` and `/track`.
+
+Notes: the free Render service sleeps after 15 minutes idle, so the first visit takes about a minute.
+Its disk is reset on each deploy. The hosted site shows messages on screen instead of sending SMS
+(`SMS_PROVIDERS=log`). It runs with `BOLO_HOSTED=1`, which needs sign-in on.
 
 ## Olostep (sponsor) integration
 
@@ -221,18 +235,8 @@ For college or company questions, Bolo looks up the official name ("IIT Madras" 
 Institute of Technology Madras"), reads it back, and saves it only if the caller agrees. Only the
 organisation name is sent.
 
-## Demo script (5 minutes)
-
-1. Sign in as SwiftDrop on `/login` and open `/dashboard`. Turn on Judge mode.
-2. A judge dials **9595** and says "delivery job". Bolo asks for consent, then the questions, and reads
-   each answer back.
-3. ID step: the judge photographs the demo licence; the screen shows match or mismatch.
-4. The judge hangs up mid-form and calls again: "welcome back", then submission, SMS receipt.
-5. On the dashboard, set the status to Approved; the applicant gets an SMS. Show `/track` with the reference.
-6. Dial **4444** and build a 3-question form by voice; it appears on `/forms` with its own code.
-
-If phones are not on the laptop's Wi-Fi, `scripts/tunnel.sh` (needs `brew install cloudflared`) gives a
-public link for the ID step.
+**ID photo links from phones off the laptop's Wi-Fi:** `scripts/tunnel.sh` (needs `brew install cloudflared`)
+gives a public link for the ID step.
 
 ## Layout
 - `backend/`: FastAPI API, AI provider router and agent, form engine, sign-in, form import, Olostep,
@@ -242,4 +246,4 @@ public link for the ID step.
   backstage, docs
 - `filler/`: types confirmed answers into real Tally and Google forms in Chrome
 - `forms/`: form definitions (JSON). Add a file here to add a phone form.
-- `docs/`: architecture, demo runbook, configuration, API
+- `docs/`: architecture, configuration, API

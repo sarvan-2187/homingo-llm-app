@@ -1,0 +1,41 @@
+# Render blueprint: the Bolo backend as a free web service.
+# Render dashboard -> New -> Blueprint -> pick this repo. Then fill in the "sync: false" values.
+# The website goes on Vercel (root folder: frontend). Phone and browser calls need a server with UDP
+# (see README, "Deploy"); this free setup shows the website, dashboards, sign-in, forms and tracking.
+services:
+  - type: web
+    name: bolo-backend
+    runtime: python
+    region: singapore
+    plan: free
+    rootDir: backend
+    buildCommand: pip install uv && uv sync --frozen --no-dev
+    startCommand: uv run --no-sync uvicorn bolo.api:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.13.0
+      - key: BOLO_HOSTED          # requests arrive through Render's proxy; sign-in guards staff pages
+        value: "1"
+      - key: BOLO_AUTH
+        value: "1"
+      - key: BOLO_DEMO_ACCOUNTS   # judges sign in with the demo accounts shown on /login
+        value: "1"
+      - key: BOLO_DEMO_DATA
+        value: "1"
+      - key: SMS_PROVIDERS        # public demo: messages are shown on screen, never sent
+        value: log
+      - key: LLM_PROVIDERS
+        value: gemini,groq
+      - key: BOLO_CORS            # your Vercel address, e.g. https://bolo.vercel.app
+        sync: false
+      - key: BOLO_PUBLIC_URL      # this service's address, e.g. https://bolo-backend.onrender.com
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: OLOSTEP_API_KEY
+        sync: false
+      - key: CRUSTDATA_API_KEY
+        sync: false

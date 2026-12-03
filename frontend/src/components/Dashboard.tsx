@@ -373,15 +373,17 @@ function TopBar({
         >
           <Settings2 size={15} /> <span className="hidden xl:inline">Settings</span>
         </button>
-        <a
-          href={VOICE_URL}
-          target="_blank"
-          rel="noreferrer"
-          title="Talk in browser"
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-stone-300 px-3 py-1.5 font-medium hover:bg-stone-100"
-        >
-          <Mic size={15} /> <span className="hidden xl:inline">Talk</span>
-        </a>
+        {VOICE_URL ? (
+          <a
+            href={VOICE_URL}
+            target="_blank"
+            rel="noreferrer"
+            title="Talk in browser"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-stone-300 px-3 py-1.5 font-medium hover:bg-stone-100"
+          >
+            <Mic size={15} /> <span className="hidden xl:inline">Talk</span>
+          </a>
+        ) : null}
         <button
           onClick={onJudge}
           title="Judge mode (full screen)"

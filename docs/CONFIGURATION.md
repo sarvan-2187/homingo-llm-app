@@ -31,6 +31,7 @@ Copy `backend/.env.example` to `backend/.env` and `voice/.env.example` to `voice
 | `TRACCAR_SMS_URL`, `TRACCAR_SMS_KEY` | Traccar SMS Gateway (free Android app, local service): real SMS from your own SIM. Add `traccar` to `SMS_PROVIDERS`. |
 | `BOLO_DEMO_DATA` | `1` (default) adds sample applications for the demo applicant numbers on start. |
 | `BOLO_PHONE` | The shared Bolo number shown on the Apply page. |
+| `BOLO_HOSTED` | `1` on a host like Render: requests come through its proxy, so the network rule is off and sign-in protects staff pages (startup fails if `BOLO_AUTH=0`). |
 | `BOLO_APPLICANT_LINE`, `BOLO_ORG_LINE` | The applicant and organisation numbers (default `9595` and `4444`). |
 
 ## Voice (`voice/.env`)

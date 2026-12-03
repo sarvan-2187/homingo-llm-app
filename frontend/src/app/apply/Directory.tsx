@@ -20,6 +20,7 @@ type DirForm = {
 };
 type Dir = { phone: string | null; line: string; applicant_line: string; organisation_line: string; orgs: { org_id: string; name: string; forms: DirForm[] }[] };
 
+// Empty (as on the hosted demo, which has no voice server) hides "Call in browser".
 const VOICE_URL = process.env.NEXT_PUBLIC_BOLO_VOICE_URL ?? "http://localhost:7860";
 
 export default function Directory() {
@@ -129,10 +130,12 @@ function FormCard({ f, phone }: { f: DirForm; phone: string | null }) {
             <Phone size={15} /> Call {phone}
           </a>
         ) : null}
-        <a href={`${VOICE_URL}/client/`} target="_blank" rel="noreferrer"
-          className="inline-flex items-center gap-2 rounded-full border border-stone-300 px-4 py-2 text-sm font-semibold text-stone-800 hover:bg-stone-50">
-          <Mic size={15} /> Call in browser
-        </a>
+        {VOICE_URL ? (
+          <a href={`${VOICE_URL}/client/`} target="_blank" rel="noreferrer"
+            className="inline-flex items-center gap-2 rounded-full border border-stone-300 px-4 py-2 text-sm font-semibold text-stone-800 hover:bg-stone-50">
+            <Mic size={15} /> Call in browser
+          </a>
+        ) : null}
         <a href={`${API_URL}/api/forms/${f.form_id}/pdf`} target="_blank" rel="noreferrer"
           className="inline-flex items-center gap-2 rounded-full px-3 py-2 text-sm font-semibold text-stone-600 hover:bg-stone-100">
           <FileText size={15} /> Paper form
