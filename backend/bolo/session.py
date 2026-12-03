@@ -77,6 +77,7 @@ class CallSession:
         self.org_status: str | None = None        # set by organisation staff after submission
         self.org_status_reason: str | None = None
         self.status_history: list[dict[str, Any]] = []
+        self.delivery: dict[str, Any] | None = None  # result of sending this application to the org's webhook/sheet
         self.duplicates: list[dict[str, Any]] = []  # possible duplicate applications on this form (staff review)
         self._bus = bus
 
@@ -353,6 +354,7 @@ class CallSession:
             "org_status_reason": self.org_status_reason,
             "status_history": self.status_history,
             "duplicates": self.duplicates,
+            "delivery": self.delivery,
             "started_at": self.started_at,
             "ended_at": self.ended_at,
             "fields": [

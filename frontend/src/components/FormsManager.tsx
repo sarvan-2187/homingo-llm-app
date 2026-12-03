@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Check, FileText, Hash, Link2, Loader2, LogOut, Mic, Plus, X } from "lucide-react";
+import { Check, FileText, Hash, Link2, Loader2, LogOut, Mic, Plus, Send, X } from "lucide-react";
 import { API_URL, ApiError, api } from "@/lib/bolo";
 import { isStaff, logout, useSession } from "@/lib/auth";
 
@@ -267,6 +267,7 @@ function FormItem({ f, picked, onPick, onCode, onListed }: {
   f: FormRow; picked: boolean; onPick: () => void; onCode: (c: string) => void; onListed: (v: boolean) => void;
 }) {
   const [code, setCode] = useState(f.code ?? "");
+  const [sending, setSending] = useState(false);
   const dirty = code !== (f.code ?? "");
   return (
     <li className="flex flex-wrap items-center gap-3 px-4 py-3">
@@ -309,6 +310,134 @@ function FormItem({ f, picked, onPick, onCode, onListed }: {
       >
         {f.listed ? "Open" : "Closed"}
       </button>
+      <button
+        onClick={() => setSending((v) => !v)}
+        aria-expanded={sending}
+        className="inline-flex items-center gap-1 rounded-full bg-white px-3 py-1 text-xs font-semibold text-stone-700 ring-1 ring-stone-300 hover:bg-stone-50"
+        title="Send every submitted application to your own system or a Google Sheet"
+      >
+        <Send size={12} /> Send to
+      </button>
+      {sending ? <DeliverySettings formId={f.form_id} /> : null}
     </li>
+  );
+}
+
+type Delivery = { ok: boolean; status: number | null; error: string | null; attempts: number; host: string };
+
+/** Where this form's submitted applications are sent: any https webhook, or a Google Sheet via Apps Script. */
+function DeliverySettings({ formId }: { formId: string }) {
+  const [url, setUrl] = useState("");
+  const [saved, setSaved] = useState<string | null>(null);
+  const [secret, setSecret] = useState<string | null>(null);
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api<{ url: string | null }>(`/api/forms/${formId}/webhook`)
+      .then((r) => {
+        setSaved(r.url);
+        setUrl(r.url ?? "");
+      })
+      .catch(() => {});
+  }, [formId]);
+
+  async function run(fn: () => Promise<void>) {
+    setBusy(true);
+    setNote(null);
+    try {
+      await fn();
+    } catch (e) {
+      setNote({ ok: false, text: e instanceof Error ? e.message : "Something went wrong" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const save = () =>
+    run(async () => {
+      const r = await api<{ url: string; secret: string }>(`/api/forms/${formId}/webhook`, {
+        method: "PUT",
+        body: JSON.stringify({ url }),
+      });
+      if (r.url !== saved) setSecret(r.secret);
+      setSaved(r.url);
+      setNote({ ok: true, text: "Saved. Every new application on this form is sent here." });
+    });
+  const test = () =>
+    run(async () => {
+      const r = await api<Delivery>(`/api/forms/${formId}/webhook/test`, { method: "POST" });
+      setNote(
+        r.ok
+          ? { ok: true, text: `Sample application delivered to ${r.host}.` }
+          : { ok: false, text: `Not delivered to ${r.host}: ${r.error ?? "no answer"} (${r.attempts} tries).` },
+      );
+    });
+  const remove = () =>
+    run(async () => {
+      await api(`/api/forms/${formId}/webhook`, { method: "DELETE" });
+      setSaved(null);
+      setUrl("");
+      setSecret(null);
+      setNote({ ok: true, text: "Stopped sending applications." });
+    });
+
+  return (
+    <div className="basis-full rounded-xl bg-stone-50 p-3 text-sm">
+      <form
+        className="flex flex-wrap items-center gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (url.trim()) save();
+        }}
+      >
+        <input
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          placeholder="https://your-system.example/bolo  or a Google Sheet script URL"
+          className="min-w-0 flex-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 font-mono text-xs outline-none focus:border-teal-600"
+          aria-label="Send applications to"
+        />
+        <button
+          disabled={busy || !url.trim() || url === saved}
+          className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+        >
+          Save
+        </button>
+        {saved ? (
+          <>
+            <button type="button" onClick={test} disabled={busy} className="rounded-lg bg-white px-3 py-1.5 text-xs font-semibold ring-1 ring-stone-300 hover:bg-stone-100 disabled:opacity-50">
+              Send a test
+            </button>
+            <button type="button" onClick={remove} disabled={busy} className="rounded-lg px-2 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50">
+              Remove
+            </button>
+          </>
+        ) : null}
+        {busy ? <Loader2 size={14} className="animate-spin text-stone-500" /> : null}
+      </form>
+      {note ? <p className={`mt-2 text-xs ${note.ok ? "text-emerald-800" : "text-red-700"}`}>{note.text}</p> : null}
+      {secret ? (
+        <p className="mt-2 text-xs text-stone-700">
+          Signing secret (shown once; your system can check the <code>X-Bolo-Signature</code> header with it):{" "}
+          <code className="break-all rounded bg-white px-1 py-0.5 ring-1 ring-stone-200">{secret}</code>
+        </p>
+      ) : null}
+      <details className="mt-2 text-xs text-stone-600">
+        <summary className="cursor-pointer font-semibold text-stone-700">Use a Google Sheet instead</summary>
+        <ol className="mt-1.5 list-decimal space-y-0.5 pl-5">
+          <li>Open your Google Sheet, then Extensions → Apps Script.</li>
+          <li>
+            Paste{" "}
+            <a href={`${API_URL}/api/webhooks/google-sheets-script`} target="_blank" rel="noreferrer" className="font-semibold text-teal-800 underline">
+              this script
+            </a>{" "}
+            and save.
+          </li>
+          <li>Deploy → New deployment → Web app; Execute as: Me; Who has access: Anyone.</li>
+          <li>Copy the web app URL here, Save, then Send a test. Each application becomes a new row.</li>
+        </ol>
+      </details>
+    </div>
   );
 }

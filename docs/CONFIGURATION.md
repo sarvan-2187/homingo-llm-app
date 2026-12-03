@@ -30,6 +30,7 @@ Copy `backend/.env.example` to `backend/.env` and `voice/.env.example` to `voice
 | `BOLO_AUTH` | `1` (default) staff pages need sign-in; `0` treats every request as the super-admin (local testing only). |
 | `BOLO_REQUIRE_CONSENT` | `1` (default) Bolo asks for spoken consent before the first question; nothing is saved without it. |
 | `BOLO_RETENTION_DAYS` | Applications are wiped this many days after their last activity (end of call or last staff decision); only a "deleted" stub stays. Default `180`; `0` keeps everything. Every staff view, PDF download, status change and delete is recorded in the access log (`/api/access-log`, and "Opened by" on each application). |
+| Send applications (no env needed) | Per form on the Forms page: **Send to** a webhook URL or a Google Sheet. Each submitted application is POSTed as JSON (answers by question, flags, duplicates), signed with `X-Bolo-Signature: sha256=<HMAC of the body>`, retried 3 times. Targets are kept in `forms/.webhooks.json` (git-ignored). On hosted servers only public `https://` addresses are accepted. |
 | `BOLO_DEMO_ACCOUNTS` | `1` (default) demo staff, demo numbers and code `123456` work; set `0` on any real deployment. |
 | `BOLO_DEMO_DATA` | `1` (default) adds sample applications for the demo applicant numbers on start. |
 | `BOLO_PHONE` | The shared Bolo number shown on the Apply page. |

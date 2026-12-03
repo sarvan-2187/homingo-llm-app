@@ -242,6 +242,24 @@ async def _verify_after_call(c: LiveCall) -> None:
         log.warning("web verification failed: %s", exc)
 
 
+async def _send_to_org(c: LiveCall) -> None:
+    from . import webhooks
+
+    s = c.session
+    try:
+        result = await webhooks.deliver(s.form.form_id, s.snapshot())
+    except Exception as exc:  # noqa: BLE001 - delivery is best effort; the application is already saved
+        log.warning("webhook delivery failed: %s", exc)
+        return
+    if result is None:
+        return
+    s.delivery = result
+    s.emit("delivery", **result)
+    state.store.save(s)
+    state.access_log.record(None, "webhook", call_id=s.id, org_id=s.form.org_id,
+                            detail=f"{result['host']}: {'sent' if result['ok'] else result['error']}")
+
+
 def _who(s: CallSession) -> str:
     name = s.fields["full_name"].value if "full_name" in s.fields else None
     phone = s.fields["phone"].value if "phone" in s.fields else s.caller
@@ -263,6 +281,11 @@ def _after_turn(c: LiveCall, first_new_line: int) -> None:
             except Exception as exc:  # noqa: BLE001 - a flag must never break a submission
                 log.warning("duplicate check failed: %s", exc)
         _alert_once(c, "submitted", f"Bolo: new {s.form.title} from {_who(s)}. Ref {s.reference}.")
+        if "webhook" not in c.alerted:  # send to the organisation's own system (webhook / Google Sheet)
+            c.alerted.add("webhook")
+            t = asyncio.create_task(_send_to_org(c))
+            c.tasks.add(t)
+            t.add_done_callback(c.tasks.discard)
         if "web_check" not in c.alerted:  # after-call web verification, never blocks the call
             c.alerted.add("web_check")
             t = asyncio.create_task(_verify_after_call(c))
@@ -711,6 +734,65 @@ async def learn(form_id: str, body: LearnRequest, p: Principal = Depends(auth.st
     n = kb.add_pages(form_id, pages)
     bus.publish(ALL, {"type": "knowledge", "call_id": "", "form_id": form_id, **kb.status(form_id)})
     return {"form_id": form_id, "passages": n, **kb.status(form_id)}
+
+
+class WebhookTarget(BaseModel):
+    url: str
+
+
+@app.get("/api/forms/{form_id}/webhook")
+def get_webhook(form_id: str, p: Principal = Depends(auth.staff)) -> dict:
+    from . import webhooks
+
+    _own_form(form_id, p)
+    t = webhooks.get_target(form_id) or {}
+    return {"form_id": form_id, "url": t.get("url")}  # the secret is shown only when it is made
+
+
+@app.put("/api/forms/{form_id}/webhook")
+def put_webhook(form_id: str, body: WebhookTarget, p: Principal = Depends(auth.staff)) -> dict:
+    """Send every submitted application on this form to this URL (a webhook or a Google Sheet script)."""
+    from . import webhooks
+
+    _own_form(form_id, p)
+    try:
+        t = webhooks.set_target(form_id, body.url)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"form_id": form_id, **t}
+
+
+@app.delete("/api/forms/{form_id}/webhook")
+def delete_webhook(form_id: str, p: Principal = Depends(auth.staff)) -> dict:
+    from . import webhooks
+
+    _own_form(form_id, p)
+    webhooks.clear_target(form_id)
+    return {"form_id": form_id, "url": None}
+
+
+@app.post("/api/forms/{form_id}/webhook/test")
+async def test_webhook(form_id: str, p: Principal = Depends(auth.staff)) -> dict:
+    """Send a sample application (no real data) so the organisation can check its sheet or endpoint."""
+    from . import webhooks
+
+    f = _own_form(form_id, p)
+    sample = {"form_id": f.form_id, "form_title": f.title, "org_id": f.org_id, "reference": "BOLO-TEST-0000",
+              "language": "hi", "channel": "test", "duplicates": [],
+              "fields": [{"id": x.id, "label": x.label, "value": "(sample)", "confidence": 1.0} for x in f.fields]}
+    result = await webhooks.deliver(form_id, sample, event="application.test",
+                                    sleep=lambda _s: asyncio.sleep(0))
+    if result is None:
+        raise HTTPException(404, "No address set for this form")
+    return result
+
+
+@app.get("/api/webhooks/google-sheets-script")
+def google_sheets_script() -> Response:
+    """The Apps Script an organisation pastes into its Google Sheet to receive applications as rows."""
+    from . import webhooks
+
+    return Response(webhooks.APPS_SCRIPT, media_type="text/plain; charset=utf-8")
 
 
 @app.get("/api/forms/{form_id}/knowledge")

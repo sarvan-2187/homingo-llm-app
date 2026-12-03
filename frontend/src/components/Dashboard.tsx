@@ -536,6 +536,16 @@ function LiveCall({ call }: { call: Call }) {
                 <Copy size={13} /> Possible duplicate of {call.duplicates.map((d) => d.reference ?? d.call_id).join(", ")}
               </span>
             ) : null}
+            {call.delivery ? (
+              <span
+                title={call.delivery.ok ? `Delivered in ${call.delivery.attempts} try` : `${call.delivery.error} after ${call.delivery.attempts} tries`}
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                  call.delivery.ok ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-800"
+                }`}
+              >
+                <Send size={13} /> {call.delivery.ok ? `Sent to ${call.delivery.host}` : `Not sent to ${call.delivery.host}`}
+              </span>
+            ) : null}
             {call.org_sources?.length ? (
               <span
                 title={Array.from(new Set(call.org_sources)).join("\n")}

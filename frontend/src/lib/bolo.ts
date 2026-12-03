@@ -43,6 +43,7 @@ export type Call = {
   language_locked?: boolean; // fixed on the dashboard: the call never changes language
   heard_language?: string | null; // speech recognition's latest guess (shown, never switches the call)
   duplicates?: Duplicate[]; // other applications on this form with the same phone or Aadhaar last 4
+  delivery?: { ok: boolean; status: number | null; error: string | null; attempts: number; host: string } | null;
   status: "active" | "submitted" | "handoff" | "ended" | "resumed" | "declined" | "deleted";
   org_id?: string;
   org_status?: OrgStatus | null;
@@ -122,6 +123,7 @@ export type BoloEvent =
   | { type: "language"; call_id: string; language: string; locked?: boolean }
   | { type: "heard_language"; call_id: string; language: string }
   | { type: "duplicates"; call_id: string; duplicates: Duplicate[] }
+  | ({ type: "delivery"; call_id: string } & NonNullable<Call["delivery"]>)
   | { type: "field"; call_id: string; field_id: string; state: Omit<FieldView, "id" | "label" | "type" | "required"> }
   | { type: "submitted"; call_id: string; reference: string }
   | { type: "receipt"; call_id: string } & Receipt
@@ -202,6 +204,11 @@ export function applyEvent(calls: Calls, ev: BoloEvent): Calls {
     case "duplicates":
       next.duplicates = ev.duplicates;
       break;
+    case "delivery": {
+      const { ok, status, error, attempts, host } = ev;
+      next.delivery = { ok, status, error, attempts, host };
+      break;
+    }
     case "field": {
       next.fields = c.fields.map((f) => (f.id === ev.field_id ? { ...f, ...ev.state } : f));
       next.flagged = next.fields
