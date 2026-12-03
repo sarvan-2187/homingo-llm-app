@@ -21,7 +21,7 @@ from .llm import Router, router_from_env
 from .events import ALL, bus
 from .notify import alert as send_alert
 from .outputs import render_pdf, send_receipt
-from .schema import BUILDER_FORM, MENU_FORM, FormSchema, get_active_form_id, get_active_language, set_active_language, list_forms, load_form, set_active_form_id
+from .schema import BUILDER_FORM, MENU_FORM, DocumentSpec, FormField, FormSchema, get_active_form_id, get_active_language, set_active_language, list_forms, load_form, set_active_form_id
 from .session import CallSession
 from .store import Store
 from . import auth
@@ -760,6 +760,45 @@ async def learn(form_id: str, body: LearnRequest, p: Principal = Depends(auth.st
     return {"form_id": form_id, "passages": n, **kb.status(form_id)}
 
 
+class FormEdit(BaseModel):
+    """What the dashboard's form editor sends. Everything else in the form file is kept as it is."""
+    title: str
+    intro: str = ""
+    description: str = ""
+    fields: list[FormField]
+    documents: list[DocumentSpec] = []
+
+
+@app.put("/api/forms/{form_id}")
+def edit_form(form_id: str, body: FormEdit, p: Principal = Depends(auth.staff)) -> dict:
+    """Save questions edited in the dashboard. Calls already running keep the questions they started with."""
+    import json as _json
+
+    from . import formedit, schema as _schema
+    from .pdfdesign import render_form_pdf
+
+    f = _own_form(form_id, p)
+    if not body.title.strip():
+        raise HTTPException(422, "Give the form a title.")
+    try:
+        formedit.check(f, body.fields, body.documents)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    path = _schema.FORMS_DIR / f"{form_id}.json"
+    data = _json.loads(path.read_text(encoding="utf-8"))
+    data.update(title=body.title.strip(), intro=body.intro, description=body.description,
+                fields=[x.model_dump(by_alias=True, exclude_none=True, exclude_defaults=True) | {"id": x.id,
+                        "label": x.label, "type": x.type} for x in body.fields],
+                documents=[d.model_dump() for d in body.documents])
+    form = _schema.FormSchema.model_validate(data)
+    path.write_text(_json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    pdf_dir = _schema.FORMS_DIR / "pdf"
+    pdf_dir.mkdir(exist_ok=True)
+    (pdf_dir / f"{form_id}.pdf").write_bytes(render_form_pdf(form, None))
+    bus.publish(ALL, {"type": "form_updated", "call_id": "", "form_id": form_id, "org_id": form.org_id})
+    return form.model_dump(by_alias=True)
+
+
 class WebhookTarget(BaseModel):
     url: str
 
@@ -926,7 +965,7 @@ def put_active_form(body: ActiveForm, p: Principal = Depends(auth.superadmin)) -
 @app.get("/api/forms/{form_id}")
 def form(form_id: str) -> dict:
     try:
-        return load_form(form_id).model_dump()
+        return load_form(form_id).model_dump(by_alias=True)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
 

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Check, FileText, Hash, Link2, Loader2, LogOut, Mic, Plus, Send, X } from "lucide-react";
+import { Check, FileText, Hash, Link2, Loader2, LogOut, Mic, Pencil, Plus, Send, X } from "lucide-react";
 import { API_URL, ApiError, api } from "@/lib/bolo";
 import { isStaff, logout, useSession } from "@/lib/auth";
 
@@ -280,6 +280,9 @@ function FormItem({ f, picked, onPick, onCode, onListed }: {
           <a href={`${API_URL}/api/forms/${f.form_id}/pdf`} target="_blank" rel="noreferrer" className="ml-2 inline-flex items-center gap-1 hover:text-stone-800">
             <FileText size={12} /> PDF
           </a>
+          <Link href={`/forms/${f.form_id}/edit`} className="ml-2 inline-flex items-center gap-1 hover:text-stone-800">
+            <Pencil size={12} /> Edit questions
+          </Link>
         </div>
       </div>
       <form
