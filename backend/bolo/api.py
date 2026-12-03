@@ -17,7 +17,7 @@ from fastapi.responses import HTMLResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 from .agent import Agent, translate_to_english
-from .llm import Router, router_from_env
+from .llm import AllProvidersFailed, Router, router_from_env
 from .events import ALL, bus
 from .notify import alert as send_alert
 from .outputs import render_pdf, send_receipt
@@ -803,6 +803,8 @@ async def form_from_scan(file: UploadFile = File(...), organisation: str | None 
     organisation = organisation or (_org_name(org_id) if p.kind != "superadmin" else None)
     try:
         return await paperform.blank_to_form(scan, organisation, org_id, get_router())
+    except AllProvidersFailed as exc:
+        raise HTTPException(503, f"The AI model that reads the questions is not available: {exc}") from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -819,7 +821,10 @@ async def paper_extract(form_id: str, file: UploadFile = File(...), langs: str =
     if not (await ocr.status())["online"]:
         raise HTTPException(503, ocr.OFFLINE)
     scan = await _read_scan(file, langs)
-    fields = await paperform.extract_answers(f, scan, get_router())
+    try:
+        fields = await paperform.extract_answers(f, scan, get_router())
+    except AllProvidersFailed as exc:
+        raise HTTPException(503, f"The AI model that matches answers to questions is not available: {exc}") from exc
     return {"form_id": form_id, "fields": fields, "lines": paperform.numbered_lines(scan)}
 
 

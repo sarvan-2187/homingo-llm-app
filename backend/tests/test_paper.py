@@ -210,3 +210,19 @@ def test_other_organisations_cannot_use_the_form(client, ocr_service):
 def test_large_upload_is_refused(client, ocr_service):
     r = upload(client, f"/api/forms/{FORM}/paper/extract", data=b"x" * (10 * 1024 * 1024 + 1))
     assert r.status_code == 413
+
+
+def test_no_ai_model_gives_a_clear_503_not_a_crash(client, ocr_service):
+    from bolo.llm import AllProvidersFailed
+
+    def no_model():
+        raise AllProvidersFailed("No LLM provider configured.")
+    api.state.router = None
+    original = api.router_from_env
+    api.router_from_env = no_model
+    try:
+        r = upload(client, f"/api/forms/{FORM}/paper/extract")
+        assert r.status_code == 503 and "AI model" in r.json()["detail"]
+        assert upload(client, "/api/forms/from-scan").status_code == 503
+    finally:
+        api.router_from_env = original

@@ -522,12 +522,14 @@ function LiveCall({ call }: { call: Call }) {
             <span className="text-lg font-semibold">{callerName(call)}</span>
             <span className="font-mono text-xs text-stone-400">{call.id}</span>
             <StatusPill status={call.status} />
-            <LanguageBadge
-              language={call.language}
-              ended={call.status !== "active"}
-              locked={call.language_locked}
-              heard={call.heard_language}
-            />
+            {call.channel !== "paper" ? (
+              <LanguageBadge
+                language={call.language}
+                ended={call.status !== "active"}
+                locked={call.language_locked}
+                heard={call.heard_language}
+              />
+            ) : null}
             {call.channel === "paper" ? (
               <span className="inline-flex items-center gap-1 rounded-full bg-stone-200 px-2.5 py-0.5 text-xs font-semibold text-stone-800">
                 <FileText size={13} /> Paper form
@@ -923,6 +925,9 @@ const ACCESS_ACTIONS: Record<string, string> = {
   pdf: "downloaded the PDF",
   delete: "deleted",
   auto_delete: "auto-deleted (retention period over)",
+  paper_entry: "entered it from a paper form",
+  webhook: "sent it to the organisation's system",
+  list: "opened the application list",
 };
 
 const accessLabel = (a: string) =>
