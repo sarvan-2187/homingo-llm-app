@@ -46,6 +46,7 @@ class State:
     store: Store
     calls: dict[str, LiveCall]
     accounts: "Accounts"  # noqa: F821 - set in lifespan
+    access_log: "AccessLog"  # noqa: F821 - who opened which application (set in lifespan)
     router: Router | None = None            # conversation (strongest models first)
     translate_router: Router | None = None  # dashboard translation (can be cheaper/faster providers)
 
@@ -97,9 +98,32 @@ async def lifespan(app: FastAPI):
             state.store.save(c.session)
 
     state.applicants = ApplicantService(state.store, state.accounts, on_deleted=forget_in_memory)
+    from . import privacy
+
+    state.access_log = privacy.AccessLog(state.store.db)
     watcher = asyncio.create_task(_watch_loop())
+    retention = asyncio.create_task(_retention_loop(forget_in_memory))
     yield
     watcher.cancel()
+    retention.cancel()
+
+
+async def _retention_loop(forget_in_memory) -> None:
+    """Once at start, then daily: wipe applications older than BOLO_RETENTION_DAYS (DPDP storage limit)."""
+    from . import privacy
+
+    while True:
+        try:
+            wiped = privacy.purge_expired(state.store, state.access_log, on_deleted=forget_in_memory)
+            for call_id in wiped:
+                state.calls.pop(call_id, None)
+                bus.publish(ALL, {"type": "deleted", "call_id": call_id})
+            if wiped:
+                log.info("retention: wiped %d applications older than %d days", len(wiped),
+                         privacy.retention_days())
+        except Exception as exc:  # noqa: BLE001 - try again tomorrow
+            log.warning("retention check failed: %s", exc)
+        await asyncio.sleep(86400)
 
 
 # Every key a hosted deployment must have. ANTHROPIC_API_KEY stays optional.
@@ -990,7 +1014,9 @@ def _wire_resume(s: CallSession) -> None:
 
 @app.get("/api/calls")
 def calls(p: Principal = Depends(auth.staff)) -> list[dict]:
-    return state.store.list_calls(org_id=auth.scope(p))
+    out = state.store.list_calls(org_id=auth.scope(p))
+    state.access_log.record_list(p, auth.scope(p), len(out))
+    return out
 
 
 @app.get("/api/calls/{call_id}")
@@ -998,7 +1024,36 @@ def call(call_id: str, p: Principal = Depends(auth.staff)) -> dict:
     snap = state.store.load_snapshot(call_id, org_id=auth.scope(p))
     if not snap:
         raise HTTPException(404, f"No call {call_id}")
+    state.access_log.record(p, "view", call_id=call_id, org_id=snap.get("org_id"))
     return snap
+
+
+@app.post("/api/calls/{call_id}/opened")
+def call_opened(call_id: str, p: Principal = Depends(auth.staff)) -> list[dict]:
+    """The dashboard opened this application: log the view and return who has looked at it."""
+    _check_call_org(call_id, p)
+    state.access_log.record(p, "view", call_id=call_id, org_id=state.store.call_org(call_id))
+    return state.access_log.for_call(call_id)
+
+
+@app.get("/api/calls/{call_id}/access")
+def call_access(call_id: str, p: Principal = Depends(auth.staff)) -> list[dict]:
+    """Who opened, downloaded, decided on or deleted this application, newest first."""
+    _check_call_org(call_id, p)
+    return state.access_log.for_call(call_id)
+
+
+@app.get("/api/access-log")
+def access_log(limit: int = 500, p: Principal = Depends(auth.staff)) -> list[dict]:
+    """The organisation's access log (the super-admin sees every organisation)."""
+    return state.access_log.recent(org_id=auth.scope(p), limit=min(max(limit, 1), 5000))
+
+
+@app.get("/api/privacy")
+def privacy_status(p: Principal = Depends(auth.staff)) -> dict:
+    from . import privacy
+
+    return {"retention_days": privacy.retention_days(), "access_log": True}
 
 
 class OrgStatus(BaseModel):
@@ -1032,6 +1087,7 @@ def set_status(call_id: str, body: OrgStatus, p: Principal = Depends(auth.staff)
     if body.status == "needs_document" and not reason:
         raise HTTPException(422, "Say which document is needed")
     snap = state.store.set_org_status(call_id, body.status, reason, p.email)
+    state.access_log.record(p, f"status:{body.status}", call_id=call_id, org_id=snap.get("org_id"))
     to = _snapshot_phone(snap)
     org = _org_name(snap.get("org_id")) or "Bolo"
     from .accounts import DEMO_APPLICANTS, norm_phone
@@ -1147,6 +1203,7 @@ def delete_call(call_id: str, p: Principal = Depends(auth.staff)) -> dict:
         c.session.end()
     if not state.store.delete(call_id) and not c:
         raise HTTPException(404, f"No call {call_id}")
+    state.access_log.record(p, "delete", call_id=call_id, org_id=org_id)
     bus.publish(ALL, {"type": "deleted", "call_id": call_id, "org_id": org_id})
     return {"deleted": call_id}
 
@@ -1158,6 +1215,7 @@ def call_pdf(call_id: str, p: Principal = Depends(auth.staff)) -> Response:
     _check_call_org(call_id, p)
     if (state.store.load_snapshot(call_id) or {}).get("status") in ("deleted", "declined"):
         raise HTTPException(404, "Nothing kept for this call")
+    state.access_log.record(p, "pdf", call_id=call_id, org_id=state.store.call_org(call_id))
     c = state.calls.get(call_id)
     if c:
         pdf = render_pdf(c.session)

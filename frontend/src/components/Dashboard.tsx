@@ -26,6 +26,7 @@ import {
   Languages,
   Lock,
   Copy,
+  Eye,
   Maximize2,
   MessageCircle,
   MessageSquareText,
@@ -514,6 +515,7 @@ function LiveCall({ call }: { call: Call }) {
           </span>
         </StatTile>
       </div>
+      <AccessTrail callId={call.id} />
       <div className="rounded-xl border border-stone-200 bg-white px-4 py-3">
           <div className="text-xs uppercase tracking-wide text-stone-500">{call.form_title}</div>
           <div className="mt-1 flex flex-wrap items-center gap-2">
@@ -894,6 +896,58 @@ function StatusControl({ call }: { call: Call }) {
         </ul>
       ) : null}
       <p className="mt-2 text-[11px] text-stone-500">The applicant gets an SMS in their language, with &quot;Bolo never asks for money or OTPs&quot;.</p>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- access log (DPDP)
+type Access = { at: number; actor: string; action: string; detail: string | null };
+
+const ACCESS_ACTIONS: Record<string, string> = {
+  view: "opened",
+  pdf: "downloaded the PDF",
+  delete: "deleted",
+  auto_delete: "auto-deleted (retention period over)",
+};
+
+const accessLabel = (a: string) =>
+  ACCESS_ACTIONS[a] ??
+  (a.startsWith("status:") ? `set status: ${ORG_STATUSES.find((s) => s.id === a.slice(7))?.label ?? a.slice(7)}` : a);
+
+/** Opening an application is logged; this shows who has opened or acted on it. */
+function AccessTrail({ callId }: { callId: string }) {
+  const [log, setLog] = useState<Access[]>([]);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    let current = true;
+    api<Access[]>(`/api/calls/${callId}/opened`, { method: "POST" })
+      .then((l) => current && setLog(l))
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [callId]);
+  if (!log.length) return null;
+  const people = Array.from(new Set(log.map((e) => e.actor)));
+  return (
+    <div className="rounded-xl border border-stone-200 bg-white px-4 py-2 text-xs text-stone-600">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="inline-flex items-center gap-1.5 font-semibold text-stone-700 hover:text-stone-900"
+      >
+        <Eye size={13} /> Opened by {people.slice(0, 3).join(", ")}
+        {people.length > 3 ? ` +${people.length - 3}` : ""} · access log
+      </button>
+      {open && (
+        <ul className="mt-1.5 space-y-0.5">
+          {log.slice(0, 50).map((e, i) => (
+            <li key={`${e.at}-${i}`}>
+              {new Date(e.at * 1000).toLocaleString()} · {e.actor} {accessLabel(e.action)}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
