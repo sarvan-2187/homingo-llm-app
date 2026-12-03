@@ -23,19 +23,31 @@ services:
         value: "1"
       - key: BOLO_DEMO_DATA
         value: "1"
-      - key: SMS_PROVIDERS        # public demo: messages are shown on screen, never sent
-        value: log
-      - key: LLM_PROVIDERS
-        value: gemini,groq
+      - key: SMS_PROVIDERS        # real SMS through your own SIM (Traccar cloud); on screen if not set up
+        value: traccar,log
+      - key: SMS_DAILY_LIMIT      # site-wide cap: after this many SMS a day, messages are shown on screen
+        value: "20"
+      - key: TRACCAR_SMS_URL
+        value: https://www.traccar.org/sms/
+      - key: TRACCAR_SMS_KEY      # your Traccar cloud token (the app's Cloud service); empty = no real SMS
+        sync: false
+      - key: LLM_PROVIDERS        # tried in this order; the next takes over when one fails
+        value: gemini,gemini:gemini-3.1-flash-lite,groq,groq:openai/gpt-oss-120b,openrouter,anthropic
       - key: BOLO_CORS            # your Vercel address, e.g. https://bolo.vercel.app
         sync: false
       - key: BOLO_PUBLIC_URL      # this service's address, e.g. https://bolo-backend.onrender.com
         sync: false
-      - key: GEMINI_API_KEY
+      # Keys: each may hold several, comma separated. All REQUIRED (the service will not start without
+      # them) except ANTHROPIC_API_KEY, which is optional.
+      - key: GEMINI_API_KEY       # required
         sync: false
-      - key: GROQ_API_KEY
+      - key: GROQ_API_KEY         # required
         sync: false
-      - key: OLOSTEP_API_KEY
+      - key: OPENROUTER_API_KEY   # required
         sync: false
-      - key: CRUSTDATA_API_KEY
+      - key: OLOSTEP_API_KEY      # required
+        sync: false
+      - key: CRUSTDATA_API_KEY    # required
+        sync: false
+      - key: ANTHROPIC_API_KEY    # optional
         sync: false

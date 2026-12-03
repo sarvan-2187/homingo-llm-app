@@ -72,6 +72,10 @@ async def lifespan(app: FastAPI):
 
     if os.getenv("BOLO_HOSTED") == "1" and not auth.enabled():
         raise RuntimeError("BOLO_HOSTED=1 needs sign-in: remove BOLO_AUTH=0 before going public.")
+    if os.getenv("BOLO_HOSTED") == "1":
+        missing = [k for k in HOSTED_REQUIRED_KEYS if not (os.getenv(k) or "").strip()]
+        if missing:
+            raise RuntimeError("BOLO_HOSTED=1 needs these keys (comma-separated lists are fine): " + ", ".join(missing))
 
     state.store = Store()
     state.calls = {}
@@ -97,6 +101,9 @@ async def lifespan(app: FastAPI):
     yield
     watcher.cancel()
 
+
+# Every key a hosted deployment must have. ANTHROPIC_API_KEY stays optional.
+HOSTED_REQUIRED_KEYS = ("GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY", "OLOSTEP_API_KEY", "CRUSTDATA_API_KEY")
 
 LOOPBACK = {"127.0.0.1", "::1", "localhost", "testclient"}
 # Open to phones and laptops on the network: ID photo pages, the public directory, sign-in, "My applications".
@@ -136,11 +143,18 @@ class LanGuard:
         await self.app(scope, receive, send)
 
 
+def cors_origins() -> list[str]:
+    """Website addresses allowed to call the API. Spaces and trailing slashes are ignored, because the
+    browser sends the origin without them ("https://site.app/" would otherwise never match)."""
+    raw = os.getenv("BOLO_CORS", "http://localhost:3000,http://127.0.0.1:3000")
+    return [o.strip().rstrip("/") for o in raw.split(",") if o.strip().rstrip("/")]
+
+
 app = FastAPI(title="Bolo", lifespan=lifespan)
 app.add_middleware(LanGuard)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=os.getenv("BOLO_CORS", "http://localhost:3000,http://127.0.0.1:3000").split(","),
+    allow_origins=cors_origins(),
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -431,7 +445,13 @@ def my_delete(body: DeleteRequest, p: Principal = Depends(auth.applicant)) -> di
 
 
 # ---------------- forms ----------------
-@app.get("/api/health")
+@app.api_route("/api/ping", methods=["GET", "HEAD"])
+def ping() -> dict:
+    """For uptime monitors (UptimeRobot): keeps a free Render service awake. Touches nothing."""
+    return {"ok": True}
+
+
+@app.api_route("/api/health", methods=["GET", "HEAD"])
 def health() -> dict:
     return {"ok": True, "live_calls": len(state.calls)}
 

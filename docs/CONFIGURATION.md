@@ -13,6 +13,8 @@ Copy `backend/.env.example` to `backend/.env` and `voice/.env.example` to `voice
 | `OLOSTEP_API_KEY` | Website reading: paste a link, website knowledge, openings watch, online checks. Several keys rotate. |
 | `CRUSTDATA_API_KEY` | Official college / company names. Several keys rotate. |
 | `SMS_PROVIDERS` | Receipt channels in order: `android,whatsapp,twilio,log`. |
+| `SMS_DAILY_LIMIT` | Most real messages per day for the whole site (India time); after that they are shown on screen. Unset = no cap. Use it on public deployments. |
+| `TRACCAR_SMS_URL`, `TRACCAR_SMS_KEY` | Traccar SMS Gateway: local address and token, or `https://www.traccar.org/sms/` with the cloud token. |
 | `RECEIPT_MODE` | `first` stops at the first channel that works; `all` sends SMS and WhatsApp. |
 | `RECEIPT_PDF` | `1` (default) sends the filled form PDF on WhatsApp; `0` turns it off. |
 | `ANDROID_SMS_URL`, `ANDROID_SMS_USER`, `ANDROID_SMS_PASS` | SMS Gateway for Android, local server mode. Real SMS from your own SIM, reaches feature phones. |
@@ -28,10 +30,9 @@ Copy `backend/.env.example` to `backend/.env` and `voice/.env.example` to `voice
 | `BOLO_AUTH` | `1` (default) staff pages need sign-in; `0` treats every request as the super-admin (local testing only). |
 | `BOLO_REQUIRE_CONSENT` | `1` (default) Bolo asks for spoken consent before the first question; nothing is saved without it. |
 | `BOLO_DEMO_ACCOUNTS` | `1` (default) demo staff, demo numbers and code `123456` work; set `0` on any real deployment. |
-| `TRACCAR_SMS_URL`, `TRACCAR_SMS_KEY` | Traccar SMS Gateway (free Android app, local service): real SMS from your own SIM. Add `traccar` to `SMS_PROVIDERS`. |
 | `BOLO_DEMO_DATA` | `1` (default) adds sample applications for the demo applicant numbers on start. |
 | `BOLO_PHONE` | The shared Bolo number shown on the Apply page. |
-| `BOLO_HOSTED` | `1` on a host like Render: requests come through its proxy, so the network rule is off and sign-in protects staff pages (startup fails if `BOLO_AUTH=0`). |
+| `BOLO_HOSTED` | `1` on a host like Render: requests come through its proxy, so the network rule is off and sign-in protects staff pages (startup fails if `BOLO_AUTH=0`, or if any of `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `OLOSTEP_API_KEY`, `CRUSTDATA_API_KEY` is missing; `ANTHROPIC_API_KEY` is optional). |
 | `BOLO_APPLICANT_LINE`, `BOLO_ORG_LINE` | The applicant and organisation numbers (default `9595` and `4444`). |
 
 ## Voice (`voice/.env`)

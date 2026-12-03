@@ -21,3 +21,4 @@ voice/asterisk/mac/secrets.env
 voice/asterisk/mac/pjsip.conf
 voice/asterisk/mac/softphones.txt
 forms/.codes.json
+backend/sms_count.json

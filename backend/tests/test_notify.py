@@ -217,3 +217,47 @@ def test_traccar_gateway_payload():
                     "body": {"to": "+919876543210", "message": "Bolo: hi"}}
     assert not notify.TraccarGateway({}).configured()
     assert "traccar" in notify.CHANNELS
+
+
+class _Recorder:
+    name = "traccar"
+
+    def __init__(self):
+        self.sent = []
+
+    def configured(self):
+        return True
+
+    def send(self, to, body, ref):
+        self.sent.append(to)
+        return None
+
+
+def test_daily_limit_stops_real_sms(tmp_path, monkeypatch):
+    monkeypatch.setattr(notify, "_COUNT_FILE", tmp_path / "sms_count.json")
+    monkeypatch.setenv("SMS_DAILY_LIMIT", "2")
+    ch = _Recorder()
+    outs = [deliver("98765432%02d" % i, "hi", None, [ch, LogOnly()]) for i in range(3)]
+    assert [o["sent"] for o in outs] == [True, True, False]
+    assert len(ch.sent) == 2
+    assert outs[2]["channel"] == "log" and "daily SMS limit" in outs[2]["reason"]
+    assert notify.sms_sent_today() == 2
+
+
+def test_daily_limit_resets_next_day(tmp_path, monkeypatch):
+    monkeypatch.setattr(notify, "_COUNT_FILE", tmp_path / "sms_count.json")
+    monkeypatch.setenv("SMS_DAILY_LIMIT", "1")
+    day = ["2026-12-04"]
+    monkeypatch.setattr(notify, "_today", lambda: day[0])
+    ch = _Recorder()
+    assert deliver("9876543210", "hi", None, [ch, LogOnly()])["sent"]
+    assert not deliver("9876543210", "hi", None, [ch, LogOnly()])["sent"]
+    day[0] = "2026-12-05"
+    assert deliver("9876543210", "hi", None, [ch, LogOnly()])["sent"]
+
+
+def test_no_limit_by_default(tmp_path, monkeypatch):
+    monkeypatch.setattr(notify, "_COUNT_FILE", tmp_path / "sms_count.json")
+    monkeypatch.delenv("SMS_DAILY_LIMIT", raising=False)
+    ch = _Recorder()
+    assert all(deliver("9876543210", "hi", None, [ch])["sent"] for _ in range(5))

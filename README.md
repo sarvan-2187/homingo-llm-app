@@ -165,7 +165,9 @@ a server that can carry call audio (UDP); run calls from a laptop.
 
 1. **Backend on Render.** Render → New → **Blueprint** → choose this repository. It reads `render.yaml`
    and creates `bolo-backend` (free, Singapore). Fill in the empty values:
-   - `GEMINI_API_KEY` and/or `GROQ_API_KEY` (at least one), `OLOSTEP_API_KEY`, `CRUSTDATA_API_KEY` (optional)
+   - Required: `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `OLOSTEP_API_KEY`,
+     `CRUSTDATA_API_KEY`. Optional: `ANTHROPIC_API_KEY`. Each can hold several keys, comma separated.
+     The service refuses to start if a required key is missing and names the missing ones in its log.
    - `BOLO_PUBLIC_URL`: the service's address, e.g. `https://bolo-backend.onrender.com`
    - `BOLO_CORS`: your Vercel address from step 2 (add it after step 2, then redeploy)
 2. **Website on Vercel.** Vercel → Add New → Project → this repository, **Root Directory `frontend`**.
@@ -175,8 +177,10 @@ a server that can carry call audio (UDP); run calls from a laptop.
 3. Open the Vercel address, sign in on `/login`, and check `/apply` and `/track`.
 
 Notes: the free Render service sleeps after 15 minutes idle, so the first visit takes about a minute.
-Its disk is reset on each deploy. The hosted site shows messages on screen instead of sending SMS
-(`SMS_PROVIDERS=log`). It runs with `BOLO_HOSTED=1`, which needs sign-in on.
+To keep it awake, add a free UptimeRobot HTTP(s) monitor for `<render address>/api/ping` every 5 minutes.
+Its disk is reset on each deploy. SMS go out through your own SIM with Traccar's cloud service when
+`TRACCAR_SMS_KEY` is set, capped at `SMS_DAILY_LIMIT` (20) a day for the whole site; after that, and
+when no key is set, messages are shown on screen. It runs with `BOLO_HOSTED=1`, which needs sign-in on.
 
 ## Olostep (sponsor) integration
 

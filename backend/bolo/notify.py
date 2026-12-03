@@ -11,6 +11,8 @@ Android: SMS Gateway for Android (github.com/capcom6/android-sms-gateway), "Loca
 from __future__ import annotations
 
 import logging
+import json
+from pathlib import Path
 import os
 from typing import Protocol
 
@@ -173,6 +175,37 @@ def e164(number: str, default_cc: str = "91") -> str:
     return "+" + digits
 
 
+# Site-wide cap on real messages per day (SMS_DAILY_LIMIT; unset = no cap). For public deployments:
+# sign-in codes can be requested for any number, and every SMS uses the owner's SIM.
+_COUNT_FILE = Path(os.getenv("SMS_COUNT_FILE") or Path(__file__).resolve().parents[1] / "sms_count.json")
+
+
+def _today() -> str:
+    from datetime import datetime, timedelta, timezone
+
+    return datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()  # India's day
+
+
+def sms_sent_today() -> int:
+    try:
+        data = json.loads(_COUNT_FILE.read_text())
+    except (OSError, ValueError):
+        return 0
+    return int(data.get("count", 0)) if data.get("day") == _today() else 0
+
+
+def _limit_reached() -> bool:
+    raw = os.getenv("SMS_DAILY_LIMIT")
+    return bool(raw and raw.strip().isdigit() and sms_sent_today() >= int(raw))
+
+
+def _count_one() -> None:
+    try:
+        _COUNT_FILE.write_text(json.dumps({"day": _today(), "count": sms_sent_today() + 1}))
+    except OSError as exc:  # never block a message over bookkeeping
+        log.warning("could not record SMS count: %s", exc)
+
+
 def deliver(to: str, body: str, reference: str | None, channels: list[Channel] | None = None,
             mode: str | None = None) -> dict:
     """Send a message. Never raises. Returns what happened, for the dashboard.
@@ -186,6 +219,9 @@ def deliver(to: str, body: str, reference: str | None, channels: list[Channel] |
     attempts: list[dict] = []
     delivered: list[str] = []
     ids: dict[str, str | None] = {}
+    if _limit_reached():  # today's cap is used up: show it on screen instead
+        return {"sent": False, "channel": "log", "channels": [], "to": to_e164, "body": body, "attempts": [],
+                "reason": f"daily SMS limit reached ({os.getenv('SMS_DAILY_LIMIT')}): shown here, not sent"}
     for ch in channels:
         if ch.name == "log" and delivered:
             break  # a real channel already delivered; skip the demo fallback
@@ -197,6 +233,7 @@ def deliver(to: str, body: str, reference: str | None, channels: list[Channel] |
                         "attempts": attempts, "reason": "demo mode: not sent, shown here"}
             delivered.append(ch.name)
             ids[ch.name] = mid
+            _count_one()
             if mode != "all":
                 break
         except Exception as exc:  # noqa: BLE001 - try the next channel
