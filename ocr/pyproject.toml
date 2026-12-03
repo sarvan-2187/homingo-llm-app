@@ -1,0 +1,27 @@
+[project]
+name = "bolo-ocr"
+version = "0.1.0"
+description = "Reads scanned paper forms for Bolo with PaddleOCR on a local GPU (RTX 3050 class)"
+requires-python = ">=3.10"
+# PaddlePaddle (GPU) and PaddleOCR are installed separately from Paddle's own package index: see README.md.
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "python-multipart>=0.0.9",
+    "numpy>=1.26",
+    "pillow>=10.4",
+    "pypdfium2>=4.30",
+]
+
+[project.scripts]
+bolo-ocr = "bolo_ocr.server:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "httpx>=0.27"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
