@@ -43,7 +43,8 @@ jobs:
         run: test -f "${{ matrix.package }}/pyproject.toml" && echo "ok=1" >> "$GITHUB_OUTPUT" || true
       - name: Install
         if: steps.present.outputs.ok
-        run: uv sync --frozen
+        # voice: the linux extra brings faster-whisper, which the STT language tests import
+        run: uv sync --frozen ${{ matrix.package == 'voice' && '--extra linux' || '' }}
       - name: Test
         if: steps.present.outputs.ok
         run: uv run pytest -q
