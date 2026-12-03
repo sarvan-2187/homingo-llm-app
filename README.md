@@ -28,7 +28,7 @@ form, typed live in the browser), submits it and sends an SMS receipt. Organisat
 set each application's status, and the applicant gets an SMS in their language.
 
 - **Demo video:** _add your link here (YouTube, Loom or Google Drive)_
-- **Live link:** _optional, add it here if you deploy_
+- **Live link:** [bolo-agent.vercel.app](https://bolo-agent.vercel.app)
 - Docs: [Architecture](docs/ARCHITECTURE.md) · [Configuration](docs/CONFIGURATION.md) · [API](docs/API.md)
 
 <p align="center">
