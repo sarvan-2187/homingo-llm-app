@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Check, FileText, Hash, Link2, Loader2, LogOut, Mic, Pencil, Plus, Send, X } from "lucide-react";
-import { API_URL, ApiError, api } from "@/lib/bolo";
+import { Check, FileText, Hash, Link2, Loader2, LogOut, Mic, Pencil, Plus, ScanLine, Send, X } from "lucide-react";
+import { API_URL, ApiError, api, errorText, upload, type OcrStatus } from "@/lib/bolo";
 import { isStaff, logout, useSession } from "@/lib/auth";
 
 type FormRow = {
@@ -32,6 +32,8 @@ export default function FormsManager() {
   const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
   const [links, setLinks] = useState("");
   const [imports, setImports] = useState<ImportState[]>([]);
+  const [reader, setReader] = useState<OcrStatus | null>(null);
+  const [scan, setScan] = useState<{ busy: boolean; note?: string; error?: boolean }>({ busy: false });
 
   useEffect(() => {
     if (session === null || (session && !staff)) router.replace("/login?tab=org&next=/forms");
@@ -51,8 +53,22 @@ export default function FormsManager() {
   useEffect(() => {
     if (!staff) return;
     const t = setTimeout(load, 0);
+    api<OcrStatus>("/api/ocr").then(setReader).catch(() => setReader(null));
     return () => clearTimeout(t);
   }, [staff, load]);
+
+  async function scanBlank(file: File) {
+    setScan({ busy: true });
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const r = await upload<{ title: string; fields: string[] }>("/api/forms/from-scan", fd);
+      setScan({ busy: false, note: `Added "${r.title}" with ${r.fields.length} questions. Check them with Edit questions.` });
+      load();
+    } catch (e) {
+      setScan({ busy: false, note: errorText(e), error: true });
+    }
+  }
 
   const allPicked = useMemo(() => !!forms?.length && forms.every((f) => picked.has(f.form_id)), [forms, picked]);
 
@@ -208,11 +224,41 @@ export default function FormsManager() {
             <ul className="divide-y divide-stone-100">
               {forms.map((f) => (
                 <FormItem key={f.form_id + (f.code ?? "")} f={f} picked={picked.has(f.form_id)} onPick={() => toggle(f.form_id)}
-                  onCode={(c) => saveCode(f.form_id, c)} onListed={(v) => setListed([f.form_id], v)} />
+                  onCode={(c) => saveCode(f.form_id, c)} onListed={(v) => setListed([f.form_id], v)}
+                  paper={!!reader?.online} />
               ))}
             </ul>
           )}
         </div>
+
+        {reader?.online ? (
+          <section id="scan" className="mt-8 rounded-2xl border border-stone-200 bg-white p-5">
+            <h2 className="flex items-center gap-2 text-lg font-semibold">
+              <ScanLine size={18} /> Add a form from paper
+            </h2>
+            <p className="mt-1 text-sm text-stone-600">
+              Photo or PDF of a blank paper form. Bolo reads its questions (PaddleOCR on {reader.gpu ?? "the OCR laptop"}) and
+              makes it a phone form. Filled paper forms: use <b>Enter paper forms</b> on a form above.
+            </p>
+            <label className="mt-3 inline-flex cursor-pointer items-center gap-2 rounded-lg bg-stone-900 px-4 py-2 text-sm font-semibold text-white hover:bg-stone-700">
+              {scan.busy ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />} Upload a scanned blank form
+              <input
+                type="file"
+                accept="image/*,application/pdf"
+                className="sr-only"
+                disabled={scan.busy}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = "";
+                  if (f) scanBlank(f);
+                }}
+              />
+            </label>
+            {scan.note ? (
+              <p className={`mt-2 text-sm ${scan.error ? "text-red-700" : "text-emerald-800"}`}>{scan.note}</p>
+            ) : null}
+          </section>
+        ) : null}
 
         <section id="add" className="mt-8 rounded-2xl border border-stone-200 bg-white p-5">
           <h2 className="flex items-center gap-2 text-lg font-semibold">
@@ -263,8 +309,9 @@ export default function FormsManager() {
   );
 }
 
-function FormItem({ f, picked, onPick, onCode, onListed }: {
+function FormItem({ f, picked, onPick, onCode, onListed, paper }: {
   f: FormRow; picked: boolean; onPick: () => void; onCode: (c: string) => void; onListed: (v: boolean) => void;
+  paper: boolean;
 }) {
   const [code, setCode] = useState(f.code ?? "");
   const [sending, setSending] = useState(false);
@@ -283,6 +330,11 @@ function FormItem({ f, picked, onPick, onCode, onListed }: {
           <Link href={`/forms/${f.form_id}/edit`} className="ml-2 inline-flex items-center gap-1 hover:text-stone-800">
             <Pencil size={12} /> Edit questions
           </Link>
+          {paper ? (
+            <Link href={`/forms/${f.form_id}/paper`} className="ml-2 inline-flex items-center gap-1 hover:text-stone-800">
+              <ScanLine size={12} /> Enter paper forms
+            </Link>
+          ) : null}
         </div>
       </div>
       <form

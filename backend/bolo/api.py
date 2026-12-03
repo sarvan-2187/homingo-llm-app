@@ -11,7 +11,7 @@ from typing import AsyncIterator, Literal
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, Response, StreamingResponse
 from pydantic import BaseModel
@@ -758,6 +758,98 @@ async def learn(form_id: str, body: LearnRequest, p: Principal = Depends(auth.st
     n = kb.add_pages(form_id, pages)
     bus.publish(ALL, {"type": "knowledge", "call_id": "", "form_id": form_id, **kb.status(form_id)})
     return {"form_id": form_id, "passages": n, **kb.status(form_id)}
+
+
+# ---------------- paper forms (bolo-ocr on a GPU laptop) ----------------
+PAPER_MAX_BYTES = 10 * 1024 * 1024
+
+
+async def _read_scan(file: UploadFile, langs: str) -> dict:
+    from . import ocr, paperform
+
+    data = await file.read(PAPER_MAX_BYTES + 1)
+    if len(data) > PAPER_MAX_BYTES:
+        raise HTTPException(413, "The file is larger than 10 MB. Take a smaller photo or split the PDF.")
+    if not data:
+        raise HTTPException(422, "The file is empty.")
+    try:
+        return await ocr.read(data, paperform.safe_filename(file.filename), file.content_type or "", langs)
+    except ocr.OcrOffline as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.get("/api/ocr")
+async def ocr_status(p: Principal = Depends(auth.staff)) -> dict:
+    """Is the paper-form reader (bolo-ocr) reachable? The dashboard shows the paper buttons only then."""
+    from . import ocr
+
+    return await ocr.status()
+
+
+@app.post("/api/forms/from-scan")
+async def form_from_scan(file: UploadFile = File(...), organisation: str | None = Form(None),
+                         langs: str = Form("en,hi"), p: Principal = Depends(auth.staff)) -> dict:
+    """A scanned blank paper form becomes a phone form (published, not made the shared line's form)."""
+    from . import paperform
+
+    from . import ocr
+
+    if not (await ocr.status())["online"]:
+        raise HTTPException(503, ocr.OFFLINE)
+    scan = await _read_scan(file, langs)
+    org_id = p.org_id or "bolo"
+    organisation = organisation or (_org_name(org_id) if p.kind != "superadmin" else None)
+    try:
+        return await paperform.blank_to_form(scan, organisation, org_id, get_router())
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/forms/{form_id}/paper/extract")
+async def paper_extract(form_id: str, file: UploadFile = File(...), langs: str = Form("en,hi"),
+                        p: Principal = Depends(auth.staff)) -> dict:
+    """Read a filled paper form: a draft answer per question for staff to check. Nothing is stored."""
+    from . import paperform
+
+    from . import ocr
+
+    f = _own_form(form_id, p)
+    if not (await ocr.status())["online"]:
+        raise HTTPException(503, ocr.OFFLINE)
+    scan = await _read_scan(file, langs)
+    fields = await paperform.extract_answers(f, scan, get_router())
+    return {"form_id": form_id, "fields": fields, "lines": paperform.numbered_lines(scan)}
+
+
+class PaperSubmit(BaseModel):
+    values: dict[str, str | None]
+    confidence: dict[str, float] = {}
+    consent_signed: bool = False
+
+
+@app.post("/api/forms/{form_id}/paper/submit")
+async def paper_submit(form_id: str, body: PaperSubmit, p: Principal = Depends(auth.staff)) -> dict:
+    """Save staff-checked answers from a paper form as an application (reference, SMS receipt, checks)."""
+    from . import paperform
+
+    f = _own_form(form_id, p)
+    if not body.consent_signed:
+        raise HTTPException(422, "Confirm the applicant signed the consent on the paper form.")
+    try:
+        s = paperform.build_application(f, body.values, body.confidence, p.email or "staff")
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    s.applicants = state.applicants
+    c = LiveCall(session=s, agent=Agent(s, get_router()))
+    state.calls[s.id] = c
+    state.store.add(s)
+    bus.publish(ALL, {"type": "call_started", "call_id": s.id, "org_id": f.org_id, "snapshot": s.snapshot()})
+    state.access_log.record(p, "paper_entry", call_id=s.id, org_id=f.org_id)
+    _after_turn(c, 0)  # receipt, duplicate check, staff alert, webhook: same as a phone application
+    state.store.close(s.id)
+    return {"call_id": s.id, "reference": s.reference, "receipt": s.receipt}
 
 
 class FormEdit(BaseModel):

@@ -528,6 +528,11 @@ function LiveCall({ call }: { call: Call }) {
               locked={call.language_locked}
               heard={call.heard_language}
             />
+            {call.channel === "paper" ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-stone-200 px-2.5 py-0.5 text-xs font-semibold text-stone-800">
+                <FileText size={13} /> Paper form
+              </span>
+            ) : null}
             {call.duplicates?.length ? (
               <span
                 title={call.duplicates.map((d) => `${d.reference ?? d.call_id}: ${duplicateReason(d)}`).join("\n")}
@@ -1369,7 +1374,11 @@ function SupervisorGrid({ calls, onOpen }: { calls: Call[]; onOpen: (id: string)
               </div>
               <div className="mt-1 truncate text-xs text-stone-500">{c.form_title}</div>
               <div className="mt-2 flex items-center gap-2 text-xs">
-                <span className="rounded-full bg-sky-100 px-2 py-0.5 font-semibold text-sky-800">{langName(c.language)}</span>
+                {c.channel === "paper" ? (
+                  <span className="rounded-full bg-stone-200 px-2 py-0.5 font-semibold text-stone-800">Paper</span>
+                ) : (
+                  <span className="rounded-full bg-sky-100 px-2 py-0.5 font-semibold text-sky-800">{langName(c.language)}</span>
+                )}
                 {c.flagged.length > 0 && (
                   <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2 py-0.5 font-semibold text-red-700">
                     <TriangleAlert size={12} /> {c.flagged.length} to review

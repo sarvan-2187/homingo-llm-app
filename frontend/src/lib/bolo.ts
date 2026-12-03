@@ -319,6 +319,37 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return r.json() as Promise<T>;
 }
 
+/** Multipart upload (photos, PDFs) with the sign-in token. api() always sends JSON, so files go through here. */
+export async function upload<T>(path: string, form: FormData): Promise<T> {
+  const r = await fetch(API_URL + path, { method: "POST", body: form, headers: tokenHeader() });
+  if (!r.ok) {
+    const text = await r.text();
+    let detail = text;
+    try {
+      const d = JSON.parse(text).detail;
+      if (typeof d === "string") detail = d;
+    } catch {
+      /* not JSON */
+    }
+    throw new ApiError(r.status, detail);
+  }
+  return r.json() as Promise<T>;
+}
+
+/** The readable reason from an api() error ("422 {\"detail\": ...}"), or the message itself. */
+export function errorText(e: unknown): string {
+  if (!(e instanceof Error)) return "Something went wrong.";
+  const body = e.message.replace(/^\d+ /, "");
+  try {
+    const d = JSON.parse(body).detail;
+    return typeof d === "string" ? d : body;
+  } catch {
+    return body;
+  }
+}
+
+export type OcrStatus = { configured: boolean; online: boolean; gpu?: string | null; languages?: string[]; reason?: string };
+
 /** Open a staff-only file (PDF) in a new tab: fetched with the sign-in token, shown from a blob URL. */
 export async function openAuthed(path: string) {
   const win = window.open("", "_blank");
