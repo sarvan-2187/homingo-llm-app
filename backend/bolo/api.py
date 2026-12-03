@@ -47,6 +47,7 @@ class State:
     calls: dict[str, LiveCall]
     accounts: "Accounts"  # noqa: F821 - set in lifespan
     access_log: "AccessLog"  # noqa: F821 - who opened which application (set in lifespan)
+    backup: "Backup"  # noqa: F821 - backup and restore of the data folder (set in lifespan)
     router: Router | None = None            # conversation (strongest models first)
     translate_router: Router | None = None  # dashboard translation (can be cheaper/faster providers)
 
@@ -78,6 +79,15 @@ async def lifespan(app: FastAPI):
         if missing:
             raise RuntimeError("BOLO_HOSTED=1 needs these keys (comma-separated lists are fine): " + ", ".join(missing))
 
+    from . import backup as _backup, notify as _notify, schema as _schema
+    from .store import DB_PATH
+
+    # Render's free disk is wiped on every deploy: bring the data back before anything opens it.
+    state.backup = _backup.Backup(DB_PATH, _schema.FORMS_DIR, _notify._COUNT_FILE)
+    try:
+        state.backup.restore_on_boot()
+    except Exception as exc:  # noqa: BLE001 - start empty rather than not at all
+        log.error("restore from backup failed: %s", exc)
     state.store = Store()
     state.calls = {}
     state.accounts = auth.accounts = Accounts(state.store.db)
@@ -103,9 +113,23 @@ async def lifespan(app: FastAPI):
     state.access_log = privacy.AccessLog(state.store.db)
     watcher = asyncio.create_task(_watch_loop())
     retention = asyncio.create_task(_retention_loop(forget_in_memory))
+    backups = asyncio.create_task(_backup_loop())
     yield
     watcher.cancel()
     retention.cancel()
+    backups.cancel()
+    await asyncio.to_thread(state.backup.run_once)  # last changes before the server stops
+
+
+async def _backup_loop() -> None:
+    """Upload a backup whenever something changed (BACKUP_URL; every BACKUP_INTERVAL_S seconds)."""
+    from . import backup as _backup
+
+    if not state.backup.enabled:
+        return
+    while True:
+        await asyncio.sleep(_backup.interval_s())
+        await asyncio.to_thread(state.backup.run_once)
 
 
 async def _retention_loop(forget_in_memory) -> None:
@@ -1129,6 +1153,12 @@ def call_access(call_id: str, p: Principal = Depends(auth.staff)) -> list[dict]:
 def access_log(limit: int = 500, p: Principal = Depends(auth.staff)) -> list[dict]:
     """The organisation's access log (the super-admin sees every organisation)."""
     return state.access_log.recent(org_id=auth.scope(p), limit=min(max(limit, 1), 5000))
+
+
+@app.get("/api/backup")
+def backup_status(p: Principal = Depends(auth.superadmin)) -> dict:
+    """When the data was last backed up (BACKUP_URL), and whether this server restored at boot."""
+    return state.backup.status()
 
 
 @app.get("/api/privacy")

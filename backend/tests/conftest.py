@@ -14,4 +14,5 @@ def _isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(schema, "_CODES_FILE", tmp_path / ".codes.json")
     # Never count test messages against the real daily SMS limit, whatever backend/.env says.
     monkeypatch.delenv("SMS_DAILY_LIMIT", raising=False)
+    monkeypatch.delenv("BACKUP_URL", raising=False)  # tests never touch a real backup bucket
     monkeypatch.setattr(notify, "_COUNT_FILE", tmp_path / "sms_count.json")

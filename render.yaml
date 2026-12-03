@@ -37,6 +37,18 @@ services:
         sync: false
       - key: BOLO_PUBLIC_URL      # this service's address, e.g. https://bolo-backend.onrender.com
         sync: false
+      # Backups: the free disk is wiped on every deploy. With these set, data is saved to Cloudflare R2
+      # (free tier) every 2 minutes and restored on boot. Leave BACKUP_URL empty to turn it off.
+      - key: BACKUP_URL           # e.g. s3://bolo-backups/prod
+        sync: false
+      - key: BACKUP_ENDPOINT      # e.g. https://<account-id>.r2.cloudflarestorage.com
+        sync: false
+      - key: BACKUP_KEY_ID
+        sync: false
+      - key: BACKUP_SECRET
+        sync: false
+      - key: BOLO_RETENTION_DAYS  # applications are wiped this many days after their last activity
+        value: "180"
       # Keys: each may hold several, comma separated. All REQUIRED (the service will not start without
       # them) except ANTHROPIC_API_KEY, which is optional.
       - key: GEMINI_API_KEY       # required
