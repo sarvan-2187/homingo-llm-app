@@ -242,6 +242,15 @@ organisation name is sent.
 **ID photo links from phones off the laptop's Wi-Fi:** `scripts/tunnel.sh` (needs `brew install cloudflared`)
 gives a public link for the ID step.
 
+## Brand
+
+| Asset | Use |
+|---|---|
+| <img src="docs/images/logo/bolo-mark.svg" width="48" alt="Bolo icon"> [`docs/images/logo/bolo-mark.svg`](docs/images/logo/bolo-mark.svg) ([png](docs/images/logo/bolo-mark.png)) | App icon, favicon, form logo |
+| <img src="docs/images/logo/bolo-logo.svg" width="180" alt="Bolo logo"> [`docs/images/logo/bolo-logo.svg`](docs/images/logo/bolo-logo.svg) ([png](docs/images/logo/bolo-logo.png)) | Wordmark for slides, form covers, docs |
+
+Colours: teal `#0f766e` / `#14b8a6`, orange `#fb923c`, ink `#1c1917`. The website uses the same icon (`frontend/src/components/BoloMark.tsx`, `frontend/src/app/icon.svg`).
+
 ## Layout
 - `backend/`: FastAPI API, AI provider router and agent, form engine, sign-in, form import, Olostep,
   Crustdata, PDF, SMS

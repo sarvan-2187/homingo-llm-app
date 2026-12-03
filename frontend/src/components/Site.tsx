@@ -2,11 +2,15 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { ArrowRight, ClipboardList, PhoneCall } from "lucide-react";
 import NavAccount from "./NavAccount";
+import { BoloMark } from "./BoloMark";
 
 export function Logo({ light = true }: { light?: boolean }) {
   return (
-    <Link href="/" className={`text-xl font-bold tracking-tight ${light ? "text-white" : "text-stone-900"}`}>
-      Bolo<span className="text-orange-400">.</span>
+    <Link href="/" className={`inline-flex items-center gap-2 text-xl font-bold tracking-tight ${light ? "text-white" : "text-stone-900"}`}>
+      <BoloMark size={28} className="shrink-0 drop-shadow-sm" />
+      <span>
+        Bolo<span className="text-orange-400">.</span>
+      </span>
     </Link>
   );
 }

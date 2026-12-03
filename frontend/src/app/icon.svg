@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Bolo">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#14b8a6"/>
+      <stop offset="1" stop-color="#0f766e"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <!-- speech bubble -->
+  <path d="M136 128h240a48 48 0 0 1 48 48v136a48 48 0 0 1-48 48H232l-72 56v-56h-24a48 48 0 0 1-48-48V176a48 48 0 0 1 48-48z" fill="#ffffff"/>
+  <!-- voice bars -->
+  <g fill="#0f766e">
+    <rect x="166" y="220" width="28" height="56" rx="14"/>
+    <rect x="216" y="188" width="28" height="120" rx="14"/>
+    <rect x="266" y="204" width="28" height="88" rx="14"/>
+  </g>
+  <circle cx="340" cy="248" r="20" fill="#fb923c"/>
+</svg>
