@@ -1,3 +1,22 @@
+<p align="center">
+  <img src="docs/images/banner.svg" alt="Bolo: any form becomes a phone call" width="100%">
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Homingo%20Hack%20Days-2026-f97316?style=for-the-badge" alt="Homingo Hack Days 2026">
+  <img src="https://img.shields.io/badge/Track%20C2-Voice%20is%20the%20interface-0f766e?style=for-the-badge" alt="Track C2">
+  <img src="https://img.shields.io/badge/Works%20on-feature%20phones-2563eb?style=for-the-badge" alt="Works on feature phones">
+</p>
+<p align="center">
+  <img src="https://img.shields.io/badge/Python-FastAPI-009688?logo=fastapi&logoColor=white" alt="FastAPI">
+  <img src="https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white" alt="Next.js 16">
+  <img src="https://img.shields.io/badge/Pipecat-voice-7c3aed" alt="Pipecat">
+  <img src="https://img.shields.io/badge/Asterisk-SIP-f97316" alt="Asterisk">
+  <img src="https://img.shields.io/badge/Gemini%20%C2%B7%20Groq%20%C2%B7%20Claude-AI-4285f4" alt="Gemini, Groq, Claude">
+  <img src="https://img.shields.io/badge/Olostep-sponsor-0ea5e9" alt="Olostep">
+  <img src="https://img.shields.io/badge/Crustdata-sponsor-8b5cf6" alt="Crustdata">
+</p>
+
 # Bolo · Any form becomes a phone call
 
 **Homingo Hack Days 2026 · Track C2: voice is the interface.**
@@ -12,6 +31,33 @@ set each application's status, and the applicant gets an SMS in their language.
 - **Live link:** _optional, add it here if you deploy_
 - Docs: [Architecture](docs/ARCHITECTURE.md) · [Demo runbook](docs/DEMO.md) ·
   [Configuration](docs/CONFIGURATION.md) · [API](docs/API.md)
+
+<p align="center">
+  <img src="docs/images/landing.jpg" alt="Bolo landing page" width="49%">
+  <img src="docs/images/live-form-fill.jpg" alt="A call filling a Tally-style form live, with Olostep and Crustdata checks" width="49%">
+</p>
+
+## How a call flows
+
+```mermaid
+flowchart LR
+    A["Caller<br/>any phone"]:::caller --> B["Asterisk<br/>9595 · 4444 · form code"]:::phone
+    B --> C["Voice bot<br/>Pipecat · Whisper · Indian voices"]:::voice
+    C --> D["Bolo agent<br/>consent · questions · read-back"]:::agent
+    D --> E["Form filled<br/>PDF · real Tally/Google form"]:::form
+    D --> F["SMS receipt<br/>in the caller's language"]:::sms
+    D --> G["Organisation dashboard<br/>live call · status"]:::org
+    D -. "website facts" .-> H["Olostep"]:::sponsor
+    D -. "official names" .-> I["Crustdata"]:::sponsor
+    classDef caller fill:#fde68a,stroke:#f59e0b,color:#1c1917
+    classDef phone fill:#fed7aa,stroke:#f97316,color:#1c1917
+    classDef voice fill:#ddd6fe,stroke:#7c3aed,color:#1c1917
+    classDef agent fill:#99f6e4,stroke:#0f766e,color:#1c1917
+    classDef form fill:#bbf7d0,stroke:#16a34a,color:#1c1917
+    classDef sms fill:#bfdbfe,stroke:#2563eb,color:#1c1917
+    classDef org fill:#fecaca,stroke:#dc2626,color:#1c1917
+    classDef sponsor fill:#e0f2fe,stroke:#0ea5e9,color:#1c1917
+```
 
 ## What it does
 
@@ -31,6 +77,10 @@ set each application's status, and the applicant gets an SMS in their language.
   reference number) and `/me` (sign in with phone number and code).
 - **Every SMS** is in the caller's language and ends with "Bolo never asks for money or OTPs."
 
+<p align="center">
+  <img src="docs/images/track.jpg" alt="Tracking an application by its reference number" width="70%">
+</p>
+
 ### For organisations
 - **Sign in** at `/login` and see only your own forms, calls and applicants on `/dashboard`.
 - **Forms page** (`/forms`): open or close many forms at once, set each form's phone code, and add
@@ -42,6 +92,14 @@ set each application's status, and the applicant gets an SMS in their language.
   applicant gets an SMS.
 - **Live form fill:** Bolo types confirmed answers into a real Tally or Google form in Chrome
   (`filler/`), and presses Submit only on forms you own.
+
+<p align="center">
+  <img src="docs/images/dashboard.jpg" alt="Organisation dashboard with a live call, transcript, receipt and status controls" width="100%">
+</p>
+<p align="center">
+  <img src="docs/images/how-it-works.jpg" alt="How it works for organisations" width="49%">
+  <img src="docs/images/forms.jpg" alt="Forms page: open or close forms, set each form's phone code, add forms from links" width="49%">
+</p>
 
 ## AI tools, models and libraries
 
