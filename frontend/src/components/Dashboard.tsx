@@ -25,6 +25,7 @@ import {
   FileText,
   Languages,
   Lock,
+  Copy,
   Maximize2,
   MessageCircle,
   MessageSquareText,
@@ -56,6 +57,7 @@ import {
   type OrgStatus,
   applyEvent,
   langName,
+  duplicateReason,
   streamText,
   type BoloEvent,
   type Call,
@@ -524,6 +526,14 @@ function LiveCall({ call }: { call: Call }) {
               locked={call.language_locked}
               heard={call.heard_language}
             />
+            {call.duplicates?.length ? (
+              <span
+                title={call.duplicates.map((d) => `${d.reference ?? d.call_id}: ${duplicateReason(d)}`).join("\n")}
+                className="inline-flex items-center gap-1 rounded-full bg-orange-100 px-2.5 py-0.5 text-xs font-semibold text-orange-800"
+              >
+                <Copy size={13} /> Possible duplicate of {call.duplicates.map((d) => d.reference ?? d.call_id).join(", ")}
+              </span>
+            ) : null}
             {call.org_sources?.length ? (
               <span
                 title={Array.from(new Set(call.org_sources)).join("\n")}
@@ -1301,6 +1311,14 @@ function SupervisorGrid({ calls, onOpen }: { calls: Call[]; onOpen: (id: string)
                     <TriangleAlert size={12} /> {c.flagged.length} to review
                   </span>
                 )}
+                {c.duplicates?.length ? (
+                  <span
+                    title={c.duplicates.map((d) => `${d.reference ?? d.call_id}: ${duplicateReason(d)}`).join("\n")}
+                    className="inline-flex items-center gap-1 rounded-full bg-orange-100 px-2 py-0.5 font-semibold text-orange-800"
+                  >
+                    <Copy size={12} /> Duplicate?
+                  </span>
+                ) : null}
               </div>
               <div className="mt-3 h-1.5 rounded-full bg-stone-200">
                 <div className="h-full rounded-full bg-emerald-500" style={{ width: `${(100 * done) / Math.max(1, c.fields.length)}%` }} />

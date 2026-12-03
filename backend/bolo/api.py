@@ -230,6 +230,14 @@ def _after_turn(c: LiveCall, first_new_line: int) -> None:
         c.receipt = s.receipt = send_receipt(s)
         bus.publish(s.id, {"type": "receipt", "call_id": s.id, **c.receipt})
     if s.status == "submitted" and s.form.form_id != BUILDER_FORM:
+        if "duplicates" not in c.alerted:  # same phone / Aadhaar last 4 on this form: flag both for staff
+            c.alerted.add("duplicates")
+            from . import duplicates
+
+            try:
+                duplicates.check(state.store, s)
+            except Exception as exc:  # noqa: BLE001 - a flag must never break a submission
+                log.warning("duplicate check failed: %s", exc)
         _alert_once(c, "submitted", f"Bolo: new {s.form.title} from {_who(s)}. Ref {s.reference}.")
         if "web_check" not in c.alerted:  # after-call web verification, never blocks the call
             c.alerted.add("web_check")

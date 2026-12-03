@@ -192,6 +192,31 @@ class Store:
         self.db.commit()
         return snap
 
+    def submitted_on_form(self, form_id: str, exclude_id: str | None = None) -> list[dict[str, Any]]:
+        """Every submitted (not deleted) application on one form, newest first."""
+        rows = self.db.execute("SELECT id, snapshot FROM calls WHERE form_id=? AND status='submitted' AND id!=? "
+                               "ORDER BY started_at DESC", (form_id, exclude_id or "")).fetchall()
+        return [self.live[r["id"]].snapshot() if r["id"] in self.live else json.loads(r["snapshot"]) for r in rows]
+
+    def add_duplicate(self, call_id: str, entry: dict[str, Any]) -> None:
+        """Note on an earlier application that a newer one looks like the same applicant (once per pair)."""
+        s = self.live.get(call_id)
+        if s is not None:
+            if all(d["call_id"] != entry["call_id"] for d in s.duplicates):
+                s.duplicates.append(entry)
+                s.emit("duplicates", duplicates=s.duplicates)
+                self.save(s)
+            return
+        row = self.db.execute("SELECT snapshot FROM calls WHERE id=?", (call_id,)).fetchone()
+        if not row:
+            return
+        snap = json.loads(row["snapshot"])
+        dups = snap.setdefault("duplicates", [])
+        if all(d["call_id"] != entry["call_id"] for d in dups):
+            dups.append(entry)
+            self.db.execute("UPDATE calls SET snapshot=? WHERE id=?", (json.dumps(snap, ensure_ascii=False), call_id))
+            self.db.commit()
+
     def find_by_reference(self, ref: str) -> dict[str, Any] | None:
         row = self.db.execute("SELECT id FROM calls WHERE UPPER(reference)=?",
                               ((ref or "").strip().upper(),)).fetchone()

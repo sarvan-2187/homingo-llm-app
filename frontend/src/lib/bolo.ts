@@ -42,6 +42,7 @@ export type Call = {
   language: string | null;
   language_locked?: boolean; // fixed on the dashboard: the call never changes language
   heard_language?: string | null; // speech recognition's latest guess (shown, never switches the call)
+  duplicates?: Duplicate[]; // other applications on this form with the same phone or Aadhaar last 4
   status: "active" | "submitted" | "handoff" | "ended" | "resumed" | "declined" | "deleted";
   org_id?: string;
   org_status?: OrgStatus | null;
@@ -100,12 +101,27 @@ export const ORG_STATUSES: { id: OrgStatus; label: string }[] = [
   { id: "rejected", label: "Rejected" },
 ];
 
+export type Duplicate = {
+  call_id: string;
+  reference: string | null;
+  match: string; // "phone", "aadhaar_last4" or "phone+aadhaar_last4"
+  value: string;
+  at: number;
+};
+
+export const duplicateReason = (d: Duplicate) =>
+  d.match
+    .split("+")
+    .map((m) => (m === "phone" ? `same phone ${d.value.split(", ")[0]}` : `same Aadhaar last 4 (${d.value.split(", ").pop()})`))
+    .join(" and ");
+
 export type BoloEvent =
   | { type: "call_started"; call_id: string; snapshot: Call }
   | { type: "transcript"; call_id: string; index: number; line: Line }
   | { type: "translation"; call_id: string; index: number; english: string }
   | { type: "language"; call_id: string; language: string; locked?: boolean }
   | { type: "heard_language"; call_id: string; language: string }
+  | { type: "duplicates"; call_id: string; duplicates: Duplicate[] }
   | { type: "field"; call_id: string; field_id: string; state: Omit<FieldView, "id" | "label" | "type" | "required"> }
   | { type: "submitted"; call_id: string; reference: string }
   | { type: "receipt"; call_id: string } & Receipt
@@ -182,6 +198,9 @@ export function applyEvent(calls: Calls, ev: BoloEvent): Calls {
       break;
     case "heard_language":
       next.heard_language = ev.language;
+      break;
+    case "duplicates":
+      next.duplicates = ev.duplicates;
       break;
     case "field": {
       next.fields = c.fields.map((f) => (f.id === ev.field_id ? { ...f, ...ev.state } : f));
