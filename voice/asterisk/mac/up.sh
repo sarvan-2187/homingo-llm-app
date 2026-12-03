@@ -47,7 +47,8 @@ Linphone / Zoiper account (phone on the same network as this laptop)
   Server / domain: $IP   (UDP, port 5060)
   User 6001  password $PASS_6001   (shows as caller 9876543210)
   User 6002  password $PASS_6002   (shows as caller 9123456780)
-Dial 9595 to talk to Bolo. Dial 200 for a missed-call callback.
+Dial 9595 to apply (Bolo asks what for), 4444 as an organisation (build a form by voice),
+a form's 4-digit code for that form directly (codes on the Apply page). Dial 200 for a missed-call callback.
 TXT
 echo "Asterisk up on $IP. Softphone logins: $HERE/softphones.txt"
 

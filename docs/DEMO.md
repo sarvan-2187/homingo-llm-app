@@ -1,4 +1,4 @@
-# Live demo runbook
+# Bolo · Live demo runbook
 
 Two laptops and a phone. Laptop 1 faces the judges and shows the real form filling itself; Laptop 2 shows
 backstage; the presenter calls from a phone.

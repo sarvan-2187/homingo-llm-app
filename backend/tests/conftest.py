@@ -11,3 +11,4 @@ def _isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("BOLO_DEMO_DATA", "0")
     monkeypatch.setattr(schema, "_ACTIVE_FILE", tmp_path / ".active")
     monkeypatch.setattr(schema, "_LANGUAGE_FILE", tmp_path / ".language")
+    monkeypatch.setattr(schema, "_CODES_FILE", tmp_path / ".codes.json")

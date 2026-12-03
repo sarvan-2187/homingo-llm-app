@@ -1,4 +1,4 @@
-# Configuration
+# Bolo · Configuration
 
 Copy `backend/.env.example` to `backend/.env` and `voice/.env.example` to `voice/.env`. Put real keys only in
 `.env` files; they are git-ignored. Restart the backend after changes.
@@ -31,15 +31,19 @@ Copy `backend/.env.example` to `backend/.env` and `voice/.env.example` to `voice
 | `TRACCAR_SMS_URL`, `TRACCAR_SMS_KEY` | Traccar SMS Gateway (free Android app, local service): real SMS from your own SIM. Add `traccar` to `SMS_PROVIDERS`. |
 | `BOLO_DEMO_DATA` | `1` (default) adds sample applications for the demo applicant numbers on start. |
 | `BOLO_PHONE` | The shared Bolo number shown on the Apply page. |
+| `BOLO_APPLICANT_LINE`, `BOLO_ORG_LINE` | The applicant and organisation numbers (default `9595` and `4444`). |
 
 ## Voice (`voice/.env`)
 
 | Setting | Purpose |
 |---|---|
+| `STT_ENGINE` | `groq` (hosted Whisper large-v3-turbo, fast), `mlx` (Mac, local), `whisper` (NVIDIA GPU), `sarvam`. `GROQ_API_KEY` for groq. |
+| `TTS_ENGINE` | `edge` (Microsoft Indian male voices, no key), `piper` (local), `azure`, `sarvam`. |
+| `BOLO_VAD_STOP_SECS` | Silence before Bolo replies (phone default 0.5 s, browser 0.2 s). |
 | `TTS_ENGINE=azure`, `AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION` | Microsoft neural voices, Indian and male, one per language (`AZURE_VOICES` to override). |
 | `BOLO_API_URL` | Backend address (default `http://localhost:8000`). |
-| `STT_ENGINE` | `mlx` (Mac) or `whisper` (CUDA). `WHISPER_MODEL`, `WHISPER_DEVICE`, `WHISPER_COMPUTE` tune it. |
-| `TTS_ENGINE`, `PIPER_VOICES` | Piper voices per language (male voices). |
+| `WHISPER_MODEL`, `WHISPER_DEVICE`, `WHISPER_COMPUTE` | Tune local Whisper (`mlx` or `whisper`). |
+| `PIPER_VOICES` | Piper voices per language (male voices). |
 | `SIP_DOMAIN`, `SIP_USER`, `SIP_PASS`, `SIP_TRANSPORT` | The bot's account on Asterisk. |
 | `BOLO_GREETING_LANGUAGE`, `BOLO_DEFAULT_LANG` | Greeting language when the dashboard does not set one. |
 

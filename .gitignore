@@ -20,3 +20,4 @@ forms/kb/
 voice/asterisk/mac/secrets.env
 voice/asterisk/mac/pjsip.conf
 voice/asterisk/mac/softphones.txt
+forms/.codes.json

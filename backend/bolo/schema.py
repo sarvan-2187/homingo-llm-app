@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -195,7 +196,8 @@ def load_form(form_id: str, forms_dir: Path | None = None) -> FormSchema:
 
 def list_forms(forms_dir: Path | None = None, include_hidden: bool = False) -> list[FormSchema]:
     forms_dir = forms_dir or FORMS_DIR
-    forms = [FormSchema.model_validate(json.loads(p.read_text())) for p in sorted(forms_dir.glob("*.json"))]
+    forms = [FormSchema.model_validate(json.loads(p.read_text())) for p in sorted(forms_dir.glob("*.json"))
+             if not p.name.startswith(".")]  # .codes.json and other state files are not forms
     return forms if include_hidden else [f for f in forms if f.listed]
 
 
@@ -203,6 +205,55 @@ DEFAULT_FORM = "delivery_partner_v1"
 BUILDER_FORM = "__builder__"  # active-form value: the phone line builds a new form by voice
 MENU_FORM = "__menu__"  # active-form value: one number, the caller picks a form (see menu.py)
 _ACTIVE_FILE = FORMS_DIR / ".active"
+_CODES_FILE = FORMS_DIR / ".codes.json"  # direct phone code per form (9501, 9502, ...), kept stable
+APPLICANT_LINE = os.getenv("BOLO_APPLICANT_LINE", "9595")  # applicants: open question, smart match
+ORG_LINE = os.getenv("BOLO_ORG_LINE", "4444")  # organisations: build or change a form by voice
+
+
+def form_codes() -> dict[str, str]:
+    """Stable code per listed form: dialling it starts that form directly. New forms get the next free code."""
+    import json as _json
+
+    try:
+        codes = _json.loads(_CODES_FILE.read_text())
+    except (OSError, ValueError):
+        codes = {}
+    used = set(codes.values()) | {APPLICANT_LINE, ORG_LINE}
+    changed = False
+    for f in sorted(list_forms(), key=lambda x: x.form_id):
+        if f.form_id.startswith("__") or f.form_id in codes:
+            continue
+        code = next(str(n) for n in range(9501, 9600) if str(n) not in used)
+        codes[f.form_id], changed = code, True
+        used.add(code)
+    if changed or not _CODES_FILE.exists():
+        _CODES_FILE.write_text(_json.dumps(codes, indent=2))
+    return codes
+
+
+RESERVED_CODES = {"200"}  # missed-call line; APPLICANT_LINE and ORG_LINE are added below
+
+
+def set_form_code(form_id: str, code: str) -> str:
+    """An organisation picks the number callers dial for one form: 4 digits, not reserved, not taken."""
+    import json as _json
+
+    code = (code or "").strip()
+    if not (code.isdigit() and len(code) == 4 and code[0] != "0"):
+        raise ValueError("Use a 4-digit number that does not start with 0, like 7001.")
+    if code in RESERVED_CODES | {APPLICANT_LINE, ORG_LINE}:
+        raise ValueError(f"{code} is one of Bolo's own lines. Pick another number.")
+    codes = form_codes()
+    if any(c == code and f != form_id for f, c in codes.items()):
+        raise ValueError(f"{code} is already used by another form.")
+    codes[form_id] = code
+    _CODES_FILE.write_text(_json.dumps(codes, indent=2))
+    return code
+
+
+def form_for_code(code: str) -> str | None:
+    fid = {c: f for f, c in form_codes().items()}.get((code or "").strip())
+    return fid if fid and (FORMS_DIR / f"{fid}.json").exists() else None
 
 
 def get_active_form_id() -> str:

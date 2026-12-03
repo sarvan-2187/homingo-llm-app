@@ -202,3 +202,52 @@ async def test_hangs_up_after_submission_or_delete(status):
         expected_down_frames=[LLMFullResponseStartFrame, LLMTextFrame, LLMFullResponseEndFrame],
     )
     assert over == [status]
+
+
+@pytest.mark.parametrize("data,expected", [
+    ({"sipHeaders": {"X-Bolo-Dialed": "4444"}}, "4444"),
+    ({"sipHeaders": {"x-bolo-dialed": " 9502 "}}, "9502"),
+    ({"sipHeaders": {"X-Bolo-Dialed": "drop table"}}, None),
+    ({"sipFrom": "sip:6001@pbx"}, None),
+])
+def test_dialed_from_sip(data, expected):
+    from bot import dialed_from_sip
+
+    assert dialed_from_sip(data) == expected
+
+
+async def test_start_backend_call_sends_dialed(monkeypatch):
+    import bot
+
+    seen = {}
+
+    def handler(request):
+        seen.update(json.loads(request.content))
+        return httpx.Response(200, json={"call_id": "c1"})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(bot.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    assert await bot.start_backend_call("9876543210", "sip", dialed="9595") == "c1"
+    assert seen["dialed"] == "9595" and seen["caller"] == "9876543210"
+
+
+def test_sip_connection_exposes_bolo_headers():
+    import inspect
+
+    import bot  # noqa: F401 - importing the bot installs the wrapper
+    from pipecat.transports.sip.connection import SIPConnection
+
+    seen = {}
+
+    def fake_init(self, *a, **kw):
+        seen.update(kw)
+
+    real = getattr(SIPConnection.__init__, "__wrapped__", None)
+    assert real is not None, "bot must wrap SIPConnection.__init__"
+    SIPConnection.__init__.__wrapped__ = fake_init
+    try:
+        SIPConnection.__init__(object.__new__(SIPConnection), user="bolo")
+    finally:
+        SIPConnection.__init__.__wrapped__ = real
+    assert set(seen["expose_headers"]) == {"X-Bolo-Caller", "X-Bolo-Dialed"}
+    assert inspect.isfunction(real)

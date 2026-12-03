@@ -31,18 +31,17 @@ def test_match_digit_word_keyword():
     assert menu.match_choice("SwiftDrop", fs) is swift
 
 
-def test_out_of_range_rereads():
+def test_out_of_range_asks_again_without_a_list():
     fs = forms()
     assert menu.match_choice("9", fs) is None
     assert menu.match_choice("hmm", fs) is None
-    r = menu.pick_result(None, fs)
-    assert r["ok"] is False and "1" in r["say"] and fs[0].organisation in r["say"]
+    r = menu.pick_result(None, fs, said="hmm")
+    assert r["ok"] is False and "Never read a list" in r["say"]
 
 
-def test_menu_system_lists_forms():
+def test_menu_system_knows_forms_but_does_not_read_them():
     p = menu.menu_system("hi")
-    for i, f in enumerate(forms(), 1):
-        assert f"{i}. " in p and f.title in p
+    assert all(f.title in p for f in forms()) and "NEVER read out a list" in p
     assert "check_status" in p and "delete_my_data" in p
 
 

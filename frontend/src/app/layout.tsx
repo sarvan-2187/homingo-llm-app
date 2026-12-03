@@ -18,8 +18,8 @@ const funnelDisplay = Funnel_Display({
 });
 
 export const metadata: Metadata = {
-  title: "Bolo — any form becomes a phone call",
-  description: "Live dashboard for Bolo voice form-filling calls",
+  title: "Bolo · Any form becomes a phone call",
+  description: "Apply to any form with a phone call, in your own language. No app, no smartphone needed.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

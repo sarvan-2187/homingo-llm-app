@@ -193,10 +193,11 @@ def make_language_switcher(stt, tts):
 
 
 # ---------------- backend ----------------
-async def start_backend_call(caller: str | None, channel: str) -> str:
+async def start_backend_call(caller: str | None, channel: str, dialed: str | None = None) -> str:
     async with httpx.AsyncClient(timeout=10) as http:
         r = await http.post(f"{API_URL}/api/calls", json={
             **({"form_id": FORM_ID} if FORM_ID else {}), "caller": caller, "channel": channel,
+            **({"dialed": dialed} if dialed else {}),
             **({"greeting_language": GREETING_LANGUAGE} if GREETING_LANGUAGE else {}),
         })
         r.raise_for_status()
@@ -271,6 +272,37 @@ def task_idle_kwargs(channel: str) -> dict:
     return {"idle_timeout_secs": None} if channel == "sip" else {}
 
 
+BOLO_SIP_HEADERS = ("X-Bolo-Caller", "X-Bolo-Dialed")
+
+
+def _expose_bolo_headers() -> None:
+    """The SIP stack drops custom headers unless asked for by name, and pipecat's runner never asks.
+    Wrap SIPConnection so every connection keeps the caller's number and the number they dialled."""
+    try:
+        from pipecat.transports.sip.connection import SIPConnection
+    except ImportError:  # SIP extra not installed (browser-only setups)
+        return
+    if hasattr(SIPConnection.__init__, "__wrapped__"):
+        return
+
+    def init(self, *args, **kwargs):
+        kwargs.setdefault("expose_headers", BOLO_SIP_HEADERS)
+        init.__wrapped__(self, *args, **kwargs)
+
+    init.__wrapped__ = SIPConnection.__init__
+    SIPConnection.__init__ = init
+
+
+_expose_bolo_headers()
+
+
+def dialed_from_sip(data: dict) -> str | None:
+    """The number the caller dialled (Asterisk adds X-Bolo-Dialed): 9595 applicants, 4444 organisations, 95xx a form."""
+    headers = {k.lower(): v for k, v in (data.get("sipHeaders") or {}).items()}
+    value = (headers.get("x-bolo-dialed") or "").strip()
+    return value if value.isdigit() and len(value) <= 6 else None
+
+
 async def run_bot(transport, channel: str, caller: str | None = None) -> None:
     stt, tts = make_stt(), make_tts()
     if hasattr(tts, "preload"):
@@ -281,7 +313,7 @@ async def run_bot(transport, channel: str, caller: str | None = None) -> None:
             vad_analyzer=SileroVADAnalyzer(params=VADParams(stop_secs=vad_stop_secs(channel)))))
 
     task: PipelineTask | None = None
-    call = {"id": None, "caller": caller}
+    call = {"id": None, "caller": caller, "dialed": None}
 
     async def on_call_over(status: str) -> None:
         logger.info(f"call {call['id']} is {status}; hanging up after the goodbye")
@@ -310,11 +342,13 @@ async def run_bot(transport, channel: str, caller: str | None = None) -> None:
         @transport.event_handler("on_dialin_connected")
         async def on_dialin_connected(transport, data):
             call["caller"] = caller_from_sip(data or {}) or call["caller"]
-            logger.info(f"SIP call from {call['caller'] or 'unknown number'}")
+            call["dialed"] = dialed_from_sip(data or {})
+            logger.debug(f"SIP header names: {sorted((data or {}).get('sipHeaders') or {})}")
+            logger.info(f"SIP call from {call['caller'] or 'unknown number'} to {call['dialed'] or 'the default line'}")
 
     @transport.event_handler("on_client_connected")
     async def on_client_connected(transport, client):
-        call["id"] = await start_backend_call(call["caller"], channel)
+        call["id"] = await start_backend_call(call["caller"], channel, call["dialed"])
         brain.set_call_id(call["id"])
         if hasattr(stt, "set_hints") and hints_enabled():
             stt.set_hints(await fetch_hints(call["id"]))

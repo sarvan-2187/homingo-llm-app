@@ -22,7 +22,7 @@ import CallFlow from "@/components/CallFlow";
 import HeroDemo from "@/components/HeroDemo";
 
 export const metadata: Metadata = {
-  title: "Bolo · any form becomes a phone call",
+  title: "Bolo · Any form becomes a phone call",
   description:
     "Callers speak in their own language; Bolo asks the questions, reads answers back and fills the real form live.",
 };

@@ -335,6 +335,9 @@ function TopBar({
       </Link>
       <nav className="flex shrink-0 items-center gap-1 text-sm">
         <span className="rounded-lg bg-stone-100 px-3 py-1.5 font-semibold text-stone-900">Live</span>
+        <Link href="/forms" className={navLink}>
+          Forms
+        </Link>
         <Link href="/backstage" className={navLink}>
           Backstage
         </Link>

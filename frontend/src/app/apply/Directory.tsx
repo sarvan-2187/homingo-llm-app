@@ -16,8 +16,9 @@ type DirForm = {
   questions: string[];
   keep_ready: string[];
   menu_digit: number | null;
+  code: string | null;
 };
-type Dir = { phone: string | null; line: string; orgs: { org_id: string; name: string; forms: DirForm[] }[] };
+type Dir = { phone: string | null; line: string; applicant_line: string; organisation_line: string; orgs: { org_id: string; name: string; forms: DirForm[] }[] };
 
 const VOICE_URL = process.env.NEXT_PUBLIC_BOLO_VOICE_URL ?? "http://localhost:7860";
 
@@ -29,14 +30,13 @@ export default function Directory() {
     api<Dir>("/api/public/directory").then(setDir).catch(() => setError(true));
   }, []);
 
-  const menu = dir?.line === "__menu__";
 
   return (
     <section className="relative z-10 mx-auto w-full max-w-5xl px-6 pb-24">
       <div className="mb-8 flex flex-wrap justify-center gap-x-8 gap-y-3 text-white">
         <Tip Icon={Phone} title="Call the Bolo number" text={dir?.phone ?? "Number shown at the organisation's office"} />
-        <Tip Icon={Hash} title={menu ? "Pick by number or name" : "Talk to Bolo"}
-          text={menu ? "Say the organisation's name or press its number." : "Bolo asks one question at a time."} />
+        <Tip Icon={Hash} title={`Dial ${dir?.applicant_line ?? "9595"}, or a form's code`}
+          text="Say what you want to apply for, like a delivery job. A form's own code skips that question." />
         <Tip Icon={ShieldCheck} title="Stay safe" text="Bolo never asks for money or OTPs. Only Bolo's own SMS code, if you ask to delete your data." />
       </div>
 
@@ -51,7 +51,7 @@ export default function Directory() {
               <h2 className="text-2xl font-semibold tracking-tight">{o.name}</h2>
               <div className="divide-y divide-stone-100">
                 {o.forms.map((f) => (
-                  <FormCard key={f.form_id} f={f} menu={menu} phone={dir.phone} />
+                  <FormCard key={f.form_id} f={f} phone={dir.phone} />
                 ))}
               </div>
             </div>
@@ -82,7 +82,7 @@ function Tip({ Icon, title, text }: { Icon: typeof Phone; title: string; text: s
   );
 }
 
-function FormCard({ f, menu, phone }: { f: DirForm; menu: boolean; phone: string | null }) {
+function FormCard({ f, phone }: { f: DirForm; phone: string | null }) {
   return (
     <div className="flex flex-col py-5">
       <div className="flex items-start gap-3">
@@ -91,9 +91,9 @@ function FormCard({ f, menu, phone }: { f: DirForm; menu: boolean; phone: string
           <h3 className="text-lg font-semibold leading-snug">{f.title}</h3>
           <p className="text-sm text-stone-500">{f.description || f.category}</p>
         </div>
-        {menu && f.menu_digit ? (
-          <span className="shrink-0 rounded-lg bg-stone-900 px-2.5 py-1 text-sm font-semibold text-white" title="Keypad number on the Bolo line">
-            Press {f.menu_digit}
+        {f.code ? (
+          <span className="shrink-0 rounded-lg bg-stone-900 px-2.5 py-1 font-mono text-sm font-semibold text-white" title="Dial this code to start this form directly">
+            Dial {f.code}
           </span>
         ) : null}
       </div>

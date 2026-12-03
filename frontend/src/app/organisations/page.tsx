@@ -24,8 +24,8 @@ export const metadata: Metadata = {
 };
 
 const STEPS = [
-  { Icon: Link2, title: "Add your form", text: "Paste a Tally, Google Forms or website link, or build one by talking to Bolo." },
-  { Icon: PhoneCall, title: "Applicants call", text: "On the shared Bolo number they pick you by name or keypad, then answer in their own language." },
+  { Icon: Link2, title: "Add your form", text: "Paste a Tally, Google Forms or website link, or dial 4444 and build one by talking to Bolo." },
+  { Icon: PhoneCall, title: "Applicants call", text: "They dial 9595 and say what they want, or your form's own code (like 9501) to come straight to you." },
   { Icon: Eye, title: "Watch it live", text: "Every call on your dashboard: transcript in English, answers turning green as callers confirm them." },
   { Icon: BellRing, title: "Decide and tell them", text: "Set received, under review, approved, needs a document or rejected. Bolo texts the applicant in their language." },
 ];

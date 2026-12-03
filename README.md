@@ -1,99 +1,110 @@
-# Bolo — any form becomes a phone call
+# Bolo · Any form becomes a phone call
 
-Homingo Hack Days, track C2 (voice is the interface). A caller phones in and speaks in their own
-language. Bolo asks each question, reads every answer back, fills the form (including real Tally and
-Google forms, typed live in the browser), submits, and sends a receipt by SMS and WhatsApp.
+**Homingo Hack Days 2026 · Track C2: voice is the interface.**
 
-- Landing page: `http://localhost:3000` · Dashboard: `/dashboard` · Backstage: `/backstage` · Docs: `/docs`
-- Docs in this repo: [Architecture](docs/ARCHITECTURE.md) · [Live demo runbook](docs/DEMO.md) ·
+Bolo turns any application form into a phone call. An applicant with only a basic feature phone dials a
+number and talks in their own language: Hindi, Hinglish, Tamil, Telugu, Kannada, Malayalam or English.
+Bolo asks one question at a time, reads every answer back, fills the form (even a real Tally or Google
+form, typed live in the browser), submits it and sends an SMS receipt. Organisations watch calls live,
+set each application's status, and the applicant gets an SMS in their language.
+
+- **Demo video:** _add your link here (YouTube, Loom or Google Drive)_
+- **Live link:** _optional, add it here if you deploy_
+- Docs: [Architecture](docs/ARCHITECTURE.md) · [Demo runbook](docs/DEMO.md) ·
   [Configuration](docs/CONFIGURATION.md) · [API](docs/API.md)
-
-```
-phone ─ SIP trunk ─ Asterisk ─ SIP ─┐
-browser ─ WebRTC ───────────────────┤
-                         voice/ (Pipecat: Silero VAD → Whisper STT → BackendBrain → Piper/Sarvam TTS)
-                                    │  HTTP stream
-                         backend/ (FastAPI: LLM router + agent + form tools, SQLite, PDF, SMS)
-                                    │  WebSocket events
-                         frontend/ (Next.js: landing, dashboard, backstage, docs)
-                                    │  WebSocket events
-                         filler/ (Playwright + Chrome: types confirmed answers into the real web form)
-```
-
-## Run it
-
-### 1. Backend (any machine)
-```bash
-cd backend
-cp .env.example .env          # add at least one LLM key, e.g. free GEMINI_API_KEY
-uv run uvicorn bolo.api:app --host 0.0.0.0 --port 8000   # 0.0.0.0 so phones can open ID-photo links
-uv run python -m bolo.cli     # optional: talk to the agent by keyboard, no audio
-uv run pytest                 # tests run offline with fake LLMs
-curl localhost:8000/api/llm   # which LLM providers are active / cooling down
-```
-LLM providers are tried in the order of `LLM_PROVIDERS` (Gemini, Groq, OpenRouter, Claude, or any
-OpenAI-compatible API). If one runs out of credits or hits a rate limit, the call moves to the next one
-and the failed provider is skipped for a cooldown.
-
-### 2. Dashboard
-```bash
-cd frontend
-cp .env.example .env.local
-npm install && npm run dev    # http://localhost:3000 (landing), /dashboard, /backstage, /docs
-```
-"+ Test call" lets you type as the caller, so you can demo without audio.
-
-### 3. Voice bot
-Mac (browser call, Whisper on Apple Silicon, Piper voice):
-```bash
-cd voice
-cp .env.example .env          # set STT_ENGINE=mlx
-uv run --extra mac bot.py     # open http://localhost:7860 and talk
-```
-
-Linux box with the RTX 3050 (CUDA Whisper + phone calls):
-```bash
-cd voice
-cp .env.example .env          # STT_ENGINE=whisper, SIP_PASS = password in asterisk/config/pjsip.conf
-uv sync --extra linux
-uv run --extra linux bot.py   # browser test first: http://<box-ip>:7860
-cd asterisk && docker compose up -d   # edit CHANGE_ME values in config/pjsip.conf first
-./run_sip.sh                  # bot registers to Asterisk as extension "bolo"
-```
-Test without a phone number: install Linphone/Zoiper on your phone, register as `6001` to the box's IP, dial `9595`.
-For a real number, uncomment the trunk block in `voice/asterisk/config/pjsip.conf`.
-
-## For organisations and for applicants
-
-- **Organisations** sign in at `/login` (Organisation tab) and see only their own forms and applicants on `/dashboard`.
-  They set each application's status; the applicant gets an SMS in their language.
-- **Applicants** need only a phone. The shared number can run a **menu** (pick an organisation by name or keypad).
-  On any call they can ask for their status or say "mera data hata do". With a smartphone, `/me` shows the same.
-- Public pages: `/apply` (who you can apply to, what to keep ready) and `/organisations`.
-- Demo accounts (also on the sign-in page): staff `admin@swiftdrop.demo`, `admin@nesteasy.demo`,
-  `admin@skillup.demo`, super-admin `super@bolo.demo`, password `bolo-demo`. Applicants `9000000001`,
-  `9000000002`, code `123456` (never sent by SMS).
-- Real sign-in codes need an SMS channel. Free: SMS Gateway for Android on a spare phone with your own SIM.
-- The filler signs in as the demo super-admin by default (`BOLO_FILLER_EMAIL` / `BOLO_FILLER_PASSWORD` to change).
 
 ## What it does
 
-- **Any language, mixed too:** Hindi, Tamil, Telugu, Malayalam, English, Hinglish. Line greeting set on the
-  dashboard, or "caller chooses" (say the language or press 1/2/3).
-- **Exact read-back:** digits and dates are read back from code, and nothing is saved until the caller confirms.
-  Free-text answers the caller never said are rejected.
-- **ID check during the call:** after name and date of birth, Bolo sends a photo link (SMS + QR on screen),
-  reads the ID with a vision model, and asks about any mismatch. The photo is deleted right away.
-- **Hang up, call back, carry on:** an unfinished application resumes by caller number (SIP) or after the
-  caller confirms their phone number.
-- **Build a form by talking:** choose "New form by voice" as the phone line form, call, describe the form;
-  it is published as a branded phone form with a printable PDF.
-- **Officer controls:** "Ask again" on any field, officer messages relayed by the agent, supervisor grid.
-- **Branching and corrections:** questions that do not apply are skipped; callers can fix any earlier answer.
-- **Simple mode:** a confused caller ("kya? samjha nahi") gets shorter sentences and a slower voice.
-- **Receipts and alerts:** SMS (own Android SIM) and WhatsApp, both at once with `RECEIPT_MODE=all`;
-  staff alerts on new applications, handoffs and ID mismatches (`ALERT_TO`).
-- **Missed call to apply:** dial 200 and hang up; Bolo calls back for free.
+### For applicants (no smartphone needed)
+- **Dial 9595 and say what you want** ("delivery job", "ghar kiraye pe"). Bolo works out which form you
+  mean, offers to continue an unfinished application, and asks about at most three close matches. It
+  never reads out a long list.
+- **Dial a form's own code** (for example 9502) to go straight to that form.
+- **Consent first:** before any question, Bolo says who receives the answers and asks the caller to agree.
+- **Exact read-back:** digits, dates and emails are read back by code, and nothing is saved until the
+  caller confirms.
+- **ID check:** Bolo texts a link to photograph an ID and checks the name and date of birth against the
+  answers. The photo is deleted right away.
+- **Hang up and continue later:** an unfinished application resumes from the same number.
+- **Status and privacy by voice:** "mera application ka status?" or "mera data hata do" on any call
+  (deletion is confirmed with an SMS code). Smartphone users can also use `/track` (status by
+  reference number) and `/me` (sign in with phone number and code).
+- **Every SMS** is in the caller's language and ends with "Bolo never asks for money or OTPs."
+
+### For organisations
+- **Sign in** at `/login` and see only your own forms, calls and applicants on `/dashboard`.
+- **Forms page** (`/forms`): open or close many forms at once, set each form's phone code, and add
+  several forms at once from Tally, Google Forms or website links.
+- **Dial 4444** and describe a new form to Bolo; it is published as a phone form with a printable PDF.
+- **Live calls:** transcript with English translation, answers turning green as callers confirm them,
+  "ask again" on any field, and messages passed to the caller.
+- **Application status:** received, under review, approved, needs a document or rejected. The
+  applicant gets an SMS.
+- **Live form fill:** Bolo types confirmed answers into a real Tally or Google form in Chrome
+  (`filler/`), and presses Submit only on forms you own.
+
+## AI tools, models and libraries
+
+| Part | What we use |
+|---|---|
+| Conversation (the agent) | Google **Gemini** (Flash and Flash-Lite) first, then **Groq** (`openai/gpt-oss-120b`), OpenRouter and Anthropic **Claude** as automatic fallbacks (`LLM_PROVIDERS`) |
+| Live English translation on the dashboard | Gemini Flash-Lite, Groq `openai/gpt-oss-20b` as fallback |
+| Reading ID photos | The first vision-capable provider in the same list (Gemini) |
+| Speech to text | **Whisper large-v3-turbo**: hosted on Groq (default), or locally with MLX on Apple Silicon or faster-whisper on an NVIDIA GPU; Sarvam as an option |
+| Text to speech | **Microsoft Indian neural voices** (male, one per language) through `edge-tts`; Piper (local), Azure Speech and Sarvam Bulbul as options |
+| Voice pipeline | **Pipecat**, Silero VAD, baresip SIP stack |
+| Phone calls | **Asterisk** (Docker), Linphone/Zoiper softphones, any SIP trunk for a real number |
+| Website reading | **Olostep** (sponsor): turn a careers page into a form, answer callers' questions from the site, openings alerts |
+| Official names | **Crustdata** (sponsor): "IIT Madras" becomes the official institute name, confirmed by the caller |
+| SMS and WhatsApp | Traccar SMS Gateway or SMS Gateway for Android (your own SIM), WhatsApp Cloud API, Twilio |
+| Backend | Python, FastAPI, SQLite, Pydantic, httpx, ReportLab (PDFs) |
+| Frontend | Next.js 16, React, Tailwind CSS 4, lucide-react icons, Geist and Funnel Display fonts |
+| Live form fill | Playwright driving Chrome |
+| Building the project | Claude Code (Anthropic) as a coding assistant |
+
+## Install and run (Mac, about 10 minutes)
+
+Needs Python 3.13 with [uv](https://docs.astral.sh/uv/), Node 20+, and Docker Desktop for phone calls.
+
+```bash
+# 1. Backend
+cd backend
+cp .env.example .env          # add at least GEMINI_API_KEY (free) or GROQ_API_KEY
+uv run uvicorn bolo.api:app --host 0.0.0.0 --port 8000
+
+# 2. Website and dashboard (new terminal)
+cd frontend
+cp .env.example .env.local
+npm install && npm run dev    # http://localhost:3000
+
+# 3. Voice (new terminal): browser call
+cd voice
+cp .env.example .env          # STT_ENGINE=groq + GROQ_API_KEY, TTS_ENGINE=edge
+uv run --extra mac bot.py     # talk at http://localhost:7860/client
+
+# 4. Phone calls from a real phone (optional)
+voice/asterisk/mac/up.sh      # Asterisk in Docker + two phone bots; prints softphone logins
+```
+
+On a phone on the same Wi-Fi, install Linphone, add the SIP account from
+`voice/asterisk/mac/softphones.txt`, then dial **9595** (applicants), **4444** (organisations) or a
+form's code. Run `up.sh` again after changing networks, and `up.sh stop` to stop.
+
+**Demo accounts** (also shown on the sign-in page; they work only as demo accounts):
+- Organisations: `admin@swiftdrop.demo`, `admin@nesteasy.demo`, `admin@skillup.demo`, super-admin
+  `super@bolo.demo`. Password `bolo-demo`.
+- Applicants: `9000000001` and `9000000002`, code `123456`. No real SMS is ever sent to them.
+
+**Tests:** `cd backend && uv run pytest` · `cd voice && uv run pytest` · `cd filler && uv run pytest` ·
+`cd frontend && npx tsc --noEmit && npm run lint`. All run offline with fake AI providers.
+
+Linux with an NVIDIA GPU (local Whisper):
+```bash
+cd voice && uv sync --extra linux
+uv run --extra linux bot.py                    # STT_ENGINE=whisper
+cd asterisk && docker compose up -d && cd .. && ./run_sip.sh
+```
+For a real phone number, add a SIP trunk in `voice/asterisk/config/pjsip.conf`.
 
 ## Olostep (sponsor) integration
 
@@ -154,21 +165,23 @@ organisation name is sent.
 
 ## Demo script (5 minutes)
 
-1. Dashboard: phone line form "SwiftDrop · Delivery Partner Application", greeting "Caller chooses". Judge mode on.
-2. Judge calls (or browser call at :7860), picks a language, answers name, phone, date of birth.
-3. ID step: judge scans the QR on screen, photographs the demo licence (`forms/pdf` or any ID).
-   The screen shows match or mismatch; the agent asks about a mismatch.
-4. Judge hangs up mid-form, calls again: "welcome back", carries on to submission. Receipt + staff alert.
-5. Switch the line form to "New form by voice", call, build a 3-question form in Hinglish, publish,
-   switch back and call the new form.
+1. Sign in as SwiftDrop on `/login` and open `/dashboard`. Turn on Judge mode.
+2. A judge dials **9595** and says "delivery job". Bolo asks for consent, then the questions, and reads
+   each answer back.
+3. ID step: the judge photographs the demo licence; the screen shows match or mismatch.
+4. The judge hangs up mid-form and calls again: "welcome back", then submission, SMS receipt.
+5. On the dashboard, set the status to Approved; the applicant gets an SMS. Show `/track` with the reference.
+6. Dial **4444** and build a 3-question form by voice; it appears on `/forms` with its own code.
 
-If phones are not on the laptop's Wi-Fi: `scripts/tunnel.sh` (needs `brew install cloudflared`) gives a
-public link for the ID step. STT accuracy notes: `evals/stt_hints.md`.
+If phones are not on the laptop's Wi-Fi, `scripts/tunnel.sh` (needs `brew install cloudflared`) gives a
+public link for the ID step.
 
 ## Layout
-- `backend/` — FastAPI API, LLM router and agent, form engine, form import, Olostep, Crustdata, PDF, receipts
-- `voice/` — Pipecat voice pipeline (Whisper, Piper), Asterisk config
-- `frontend/` — landing page, live dashboard, backstage, docs
-- `filler/` — types confirmed answers into real Tally / Google forms in Chrome
-- `forms/` — form schemas (JSON). Add a file here to add a new phone form.
-- `evals/` — speech recognition measurements · `docs/` — architecture, demo runbook, configuration, API
+- `backend/`: FastAPI API, AI provider router and agent, form engine, sign-in, form import, Olostep,
+  Crustdata, PDF, SMS
+- `voice/`: Pipecat voice bot (speech to text, text to speech), Asterisk config and Mac phone setup
+- `frontend/`: landing page, Apply, Organisations, Track, sign-in, My applications, dashboard, Forms,
+  backstage, docs
+- `filler/`: types confirmed answers into real Tally and Google forms in Chrome
+- `forms/`: form definitions (JSON). Add a file here to add a phone form.
+- `docs/`: architecture, demo runbook, configuration, API

@@ -147,6 +147,7 @@ class StartCall(BaseModel):
     caller: str | None = None
     channel: str = "web"
     greeting_language: str | None = None  # None = the line's language from the dashboard ("ask" = caller picks)
+    dialed: str | None = None  # number the caller dialled: 9595 applicants, 4444 organisations, 95xx one form
 
 
 class Turn(BaseModel):
@@ -356,7 +357,10 @@ def public_directory() -> dict:
     from . import menu
     from .schema import LINE_LANGUAGES
 
+    from .schema import APPLICANT_LINE, ORG_LINE, form_codes
+
     digits = {f.form_id: i for i, f in enumerate(menu.menu_forms(), 1)}  # keypad number on the menu line
+    codes = form_codes()
     by_org: dict[str, list[dict]] = {}
     for f in list_forms():
         if f.form_id.startswith("__"):
@@ -366,9 +370,10 @@ def public_directory() -> dict:
             "description": f.description, "brand": f.brand.model_dump(),
             "languages": [lang for lang in LINE_LANGUAGES if lang != "ask"],
             "questions": [x.label for x in f.fields], "keep_ready": _keep_ready(f),
-            "menu_digit": digits.get(f.form_id)})
+            "menu_digit": digits.get(f.form_id), "code": codes.get(f.form_id)})
     orgs = [{"org_id": oid, "name": _org_name(oid) or oid, "forms": fs} for oid, fs in by_org.items()]
     return {"phone": os.getenv("BOLO_PHONE") or None, "line": get_active_form_id(),
+            "applicant_line": APPLICANT_LINE, "organisation_line": ORG_LINE,
             "orgs": sorted(orgs, key=lambda o: o["name"].lower())}
 
 
@@ -435,12 +440,15 @@ def llm_status() -> dict:
 @app.get("/api/forms")
 def forms(p: Principal = Depends(auth.staff)) -> list[dict]:
     """Super-admin: every listed form. Staff: their organisation's forms, unlisted ones too (to re-list)."""
+    from .schema import form_codes
+
     active = get_active_form_id()
+    codes = form_codes()
     mine = list_forms() if p.kind == "superadmin" else [f for f in list_forms(include_hidden=True)
                                                         if f.org_id == p.org_id]
     return [{"form_id": f.form_id, "title": f.title, "organisation": f.organisation, "category": f.category,
              "brand": f.brand.model_dump(), "fields": len(f.fields), "active": f.form_id == active,
-             "org_id": f.org_id, "listed": f.listed}
+             "org_id": f.org_id, "listed": f.listed, "code": codes.get(f.form_id)}
             for f in mine]
 
 
@@ -453,6 +461,24 @@ def _own_form(form_id: str, p: Principal) -> FormSchema:
     if not auth.can_see(p, f.org_id):
         raise HTTPException(404, f"No form {form_id}")
     return f
+
+
+class FormCode(BaseModel):
+    code: str
+
+
+@app.put("/api/forms/{form_id}/code")
+def set_code(form_id: str, body: FormCode, p: Principal = Depends(auth.staff)) -> dict:
+    """The number callers dial to reach this form directly (shown on the Apply page and posters)."""
+    from .schema import set_form_code
+
+    _own_form(form_id, p)
+    try:
+        code = set_form_code(form_id, body.code)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    bus.publish(ALL, {"type": "forms_changed", "call_id": "", "form_id": form_id, "org_id": load_form(form_id).org_id})
+    return {"form_id": form_id, "code": code}
 
 
 class Listed(BaseModel):
@@ -783,7 +809,16 @@ def put_active_language(body: LineLanguage, p: Principal = Depends(auth.superadm
 
 @app.post("/api/calls")
 def start_call(body: StartCall) -> dict:
+    from .schema import APPLICANT_LINE, ORG_LINE, form_for_code
+
     body.greeting_language = body.greeting_language or get_active_language()
+    dialed = (body.dialed or "").strip()
+    if dialed == ORG_LINE:
+        return _start_builder(body)
+    if dialed == APPLICANT_LINE:
+        return _start_menu(body)
+    if dialed and not body.form_id:
+        body.form_id = form_for_code(dialed)  # a form's direct code; unknown codes fall back to the line
     if (body.form_id or get_active_form_id()) == BUILDER_FORM:
         return _start_builder(body)
     if (body.form_id or get_active_form_id()) == MENU_FORM:
@@ -845,16 +880,24 @@ def _start_menu(body: StartCall) -> dict:
     def runner(sess: CallSession, name: str, args: dict) -> str:
         if name == "pick_form":
             fs = menu.menu_forms()
-            f = menu.match_choice(str(args.get("choice", "")), fs)
+            said = str(args.get("choice", ""))
+            f = menu.match_choice(said, fs)
             if f is not None:
                 sess.pending_form = f.form_id
-            return _json.dumps(menu.pick_result(f, fs), ensure_ascii=False)
+            return _json.dumps(menu.pick_result(f, fs, said=said), ensure_ascii=False)
         return run_tool(sess, name, args)
 
     tools = menu.MENU_TOOLS + [t for t in TOOLS if t["name"] in MENU_EXTRA_TOOLS]
     agent = Agent(s, get_router(), greeting_language=body.greeting_language, tools=tools,
                   system=menu.menu_system(body.greeting_language), tool_runner=runner,
                   state_fn=lambda: "Menu: the caller has not chosen a form yet.")
+    if body.caller:  # an unfinished application from this number: offer it before asking anything else
+        unfinished = [(snap["started_at"], f) for f in menu.menu_forms()
+                      if (snap := state.store.find_resumable(body.caller, f.form_id))]
+        if unfinished:
+            f = max(unfinished, key=lambda x: x[0])[1]
+            s.add_note(f"This caller has an unfinished {f.title} application ({f.organisation}). After the greeting, "
+                       f"ask if they want to continue it; if yes, call pick_form with \"{f.title}\".")
     state.calls[s.id] = LiveCall(session=s, agent=agent)
     state.store.add(s)
     bus.publish(ALL, {"type": "call_started", "call_id": s.id, "org_id": "bolo", "snapshot": s.snapshot()})

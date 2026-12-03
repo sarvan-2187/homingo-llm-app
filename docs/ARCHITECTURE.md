@@ -1,4 +1,4 @@
-# Architecture
+# Bolo · Architecture
 
 Bolo turns an application form into a phone call. This page explains how a call flows through the system and
 where each part lives.
