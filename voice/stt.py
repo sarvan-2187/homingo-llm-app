@@ -67,6 +67,13 @@ class _BoloWhisperMixin:
     def set_language_hint(self, lang: str | None) -> None:
         self._hint = (lang or "").split("-")[0] or None
 
+    _lock: str | None = None  # the call's language: transcribe only in it (no per-utterance detection)
+
+    def set_language_lock(self, lang: str | None) -> None:
+        self._lock = (lang or "").split("-")[0] or None
+        if self._lock:
+            self._hint = self._lock
+
     def _transcribe_sync(self, audio: np.ndarray, language: str | None) -> tuple[str, str | None]:
         raise NotImplementedError
 
@@ -74,6 +81,8 @@ class _BoloWhisperMixin:
         raise NotImplementedError
 
     def _detect_and_transcribe(self, audio: np.ndarray) -> tuple[str, str | None]:
+        if self._lock:
+            return self._transcribe_sync(audio, self._lock)
         try:
             lang = choose_language(self._language_probs_sync(audio), self._hint)
         except Exception as e:  # noqa: BLE001 - fall back to Whisper's own detection

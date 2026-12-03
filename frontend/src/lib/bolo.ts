@@ -40,6 +40,8 @@ export type Call = {
   caller: string | null;
   channel: string;
   language: string | null;
+  language_locked?: boolean; // fixed on the dashboard: the call never changes language
+  heard_language?: string | null; // speech recognition's latest guess (shown, never switches the call)
   status: "active" | "submitted" | "handoff" | "ended" | "resumed" | "declined" | "deleted";
   org_id?: string;
   org_status?: OrgStatus | null;
@@ -102,7 +104,8 @@ export type BoloEvent =
   | { type: "call_started"; call_id: string; snapshot: Call }
   | { type: "transcript"; call_id: string; index: number; line: Line }
   | { type: "translation"; call_id: string; index: number; english: string }
-  | { type: "language"; call_id: string; language: string }
+  | { type: "language"; call_id: string; language: string; locked?: boolean }
+  | { type: "heard_language"; call_id: string; language: string }
   | { type: "field"; call_id: string; field_id: string; state: Omit<FieldView, "id" | "label" | "type" | "required"> }
   | { type: "submitted"; call_id: string; reference: string }
   | { type: "receipt"; call_id: string } & Receipt
@@ -175,6 +178,10 @@ export function applyEvent(calls: Calls, ev: BoloEvent): Calls {
     }
     case "language":
       next.language = ev.language;
+      if (ev.locked) next.language_locked = true;
+      break;
+    case "heard_language":
+      next.heard_language = ev.language;
       break;
     case "field": {
       next.fields = c.fields.map((f) => (f.id === ev.field_id ? { ...f, ...ev.state } : f));

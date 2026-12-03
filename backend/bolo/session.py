@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from .events import EventBus, bus as default_bus
+from .lang import normalise_language_code
 from .schema import FormSchema, ValidationError, normalise
 
 Status = Literal["active", "submitted", "handoff", "ended", "resumed"]
@@ -47,6 +48,8 @@ class CallSession:
         self.caller = caller
         self.channel = channel
         self.language: str | None = None
+        self.language_locked = False              # fixed by the organisation: never changes in this call
+        self.heard_language: str | None = None    # speech recognition's latest guess, shown only
         self.status: Status = "active"
         self.reference: str | None = None
         self.handoff_reason: str | None = None
@@ -111,12 +114,37 @@ class CallSession:
         self.transcript[index].english = english
         self._emit("translation", index=index, english=english)
 
-    def set_language(self, lang: str) -> None:
+    def lock_language(self, lang: str) -> None:
+        """The organisation fixed this line's language: the call stays in it, whatever anyone says."""
+        self.language_locked = False
+        self.set_language(lang, source="system")
+        self.language_locked = True
+        self._emit("language", language=self.language, locked=True)
+
+    def set_language(self, lang: str, source: str = "system") -> bool:
+        """Change the call's language. Returns False when the change is not allowed.
+
+        source: "system" (backend), "model" (agent tool, already checked against the caller's words),
+        "keypad" (caller pressed a language key) or "stt" (speech recognition's guess for one utterance).
+        A speech recognition guess only ever sets the first language; afterwards it is just shown.
+        """
+        lang = normalise_language_code(lang)
+        if not lang:
+            return False
+        if source == "stt":
+            if lang != self.heard_language:
+                self.heard_language = lang
+                self._emit("heard_language", language=lang)
+            if self.language is not None:
+                return False
+        if self.language_locked:
+            return lang == self.language
         if self.language and "-" in self.language and lang == self.language.split("-")[0]:
-            return  # keep the finer label (hi-Latn = Hinglish) when the model just says "hi"
+            return True  # keep the finer label (hi-Latn = Hinglish) when the model just says "hi"
         if lang != self.language:
             self.language = lang
             self._emit("language", language=lang)
+        return True
 
     # ---------- form tools ----------
     def _require_active(self) -> None:
@@ -305,6 +333,8 @@ class CallSession:
             "caller": self.caller,
             "channel": self.channel,
             "language": self.language,
+            "language_locked": self.language_locked,
+            "heard_language": self.heard_language,
             "status": self.status,
             "reference": self.reference,
             "handoff_reason": self.handoff_reason,

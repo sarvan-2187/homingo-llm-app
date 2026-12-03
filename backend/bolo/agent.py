@@ -95,7 +95,7 @@ class Agent:
                   "'today', 'kal', 'parso', 'next Monday'."
                   + "\n\nCURRENT FORM STATE (trust this over older messages):\n"
                   + (self.state_fn() if self.state_fn else self.session.state_summary())
-                  + language_rule(self.session.language) + BREVITY_RULE)
+                  + language_rule(self.session.language, self.session.language_locked) + BREVITY_RULE)
         if self.session.pace == "simple":
             system += ("\n\nSIMPLE MODE: the caller seems confused. Use very short sentences and the simplest words. "
                        "Repeat the question differently and give one small example of the kind of answer expected "

@@ -21,8 +21,11 @@ type OlostepStatus = { configured: boolean; requests_made: number; keys: number;
 const LANGS: [string, string][] = [
   ["ask", "Caller chooses"],
   ["hi", "Hindi"],
+  ["hi-Latn", "Hinglish"],
   ["ta", "Tamil"],
+  ["ta-Latn", "Tanglish"],
   ["te", "Telugu"],
+  ["kn", "Kannada"],
   ["ml", "Malayalam"],
   ["en", "English"],
 ];
@@ -200,8 +203,11 @@ export default function LineSettings({
             )}
           </Section>
 
-          <Section title="Greeting language" hint="Bolo greets in this language; callers can still switch mid-call.">
-            <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Greeting language">
+          <Section
+            title="Call language"
+            hint="Pick a language to fix it: every call stays in it from start to end. Caller chooses: they pick at the start (keypad 1-8), and it changes only if they ask for another language by name."
+          >
+            <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Call language">
               {LANGS.map(([v, label]) => (
                 <button
                   key={v}
@@ -214,7 +220,7 @@ export default function LineSettings({
                         body: JSON.stringify({ language: v }),
                       });
                       setLang(r.language);
-                      return v === "ask" ? "Callers pick their language at the start." : `Bolo greets in ${label}.`;
+                      return v === "ask" ? "Callers pick their language at the start." : `Every call is now in ${label}.`;
                     })
                   }
                   className={`rounded-xl border px-2 py-2 text-sm ${

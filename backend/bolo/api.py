@@ -166,12 +166,14 @@ class StartCall(BaseModel):
     caller: str | None = None
     channel: str = "web"
     greeting_language: str | None = None  # None = the line's language from the dashboard ("ask" = caller picks)
+    lock_language: bool = False  # set by the backend: the greeting language is fixed for the whole call
     dialed: str | None = None  # number the caller dialled: 9595 applicants, 4444 organisations, 95xx one form
 
 
 class Turn(BaseModel):
     text: str
-    lang: str | None = None
+    lang: str | None = None         # language speech-to-text heard, or the caller's keypad choice
+    lang_source: str = "stt"        # "stt" (a guess: shown, never switches the call) or "keypad"
 
 
 # ---------------- helpers ----------------
@@ -798,6 +800,8 @@ def _start_builder(body: StartCall) -> dict:
     form = FormSchema(form_id=BUILDER_FORM, title="New form by voice", organisation="Bolo", listed=False)
     s = CallSession(form, caller=body.caller, channel=body.channel)
     s.draft = builder.FormDraft()
+    if body.lock_language:
+        s.lock_language(body.greeting_language)
     agent = Agent(s, get_router(), greeting_language=body.greeting_language,
                   tools=builder.BUILDER_TOOLS, system=builder.builder_system(body.greeting_language),
                   tool_runner=lambda sess, name, args: builder.run_builder_tool(sess.draft, sess, name, args),
@@ -836,6 +840,13 @@ def put_active_language(body: LineLanguage, p: Principal = Depends(auth.superadm
 def start_call(body: StartCall) -> dict:
     from .schema import APPLICANT_LINE, ORG_LINE, form_for_code
 
+    from .schema import line_language_fixed
+
+    # A language sent by the voice bot or fixed on the dashboard locks the call; "ask" and the unset
+    # default (Hindi greeting) let the caller choose.
+    if body.greeting_language or line_language_fixed():
+        body.greeting_language = body.greeting_language or get_active_language()
+        body.lock_language = body.greeting_language != "ask"
     body.greeting_language = body.greeting_language or get_active_language()
     dialed = (body.dialed or "").strip()
     if dialed == ORG_LINE:
@@ -853,6 +864,8 @@ def start_call(body: StartCall) -> dict:
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
     s = CallSession(f, caller=body.caller, channel=body.channel)
+    if body.lock_language:
+        s.lock_language(body.greeting_language)
     _wire_resume(s)
     s.applicants = state.applicants  # status and delete-my-data by phone
     _resume_on_start(s)
@@ -901,6 +914,8 @@ def _start_menu(body: StartCall) -> dict:
     s = CallSession(form, caller=body.caller, channel=body.channel)
     s.applicants = state.applicants
     s.line_language = body.greeting_language
+    if body.lock_language:
+        s.lock_language(body.greeting_language)
 
     def runner(sess: CallSession, name: str, args: dict) -> str:
         if name == "pick_form":
@@ -935,7 +950,11 @@ def _swap_to_form(c: LiveCall) -> None:
     f = load_form(old.pending_form)
     s = CallSession(f, caller=old.caller, channel=old.channel)
     # The menu talk (which may include other organisations' statuses) is not kept on this organisation's call.
-    s.id, s.started_at, s.language = old.id, old.started_at, old.language
+    s.id, s.started_at = old.id, old.started_at
+    if old.language_locked:
+        s.lock_language(old.language)
+    else:
+        s.language = old.language
     _wire_resume(s)
     s.applicants = state.applicants
     _resume_on_start(s)
@@ -1027,7 +1046,7 @@ def call_brief(call_id: str) -> dict:
     snap = state.store.load_snapshot(call_id)
     if not snap:
         raise HTTPException(404, f"No call {call_id}")
-    return {k: snap.get(k) for k in ("id", "form_id", "status", "language", "pace")}
+    return {k: snap.get(k) for k in ("id", "form_id", "status", "language", "language_locked", "pace")}
 
 
 def _check_call_org(call_id: str, p: Principal) -> None:
@@ -1045,7 +1064,7 @@ async def greet(call_id: str) -> StreamingResponse:
 async def turn(call_id: str, body: Turn) -> StreamingResponse:
     c = live(call_id)
     if body.lang:
-        c.session.set_language(body.lang)
+        c.session.set_language(body.lang, source="keypad" if body.lang_source == "keypad" else "stt")
     return StreamingResponse(_stream(c, c.agent.respond(body.text)), media_type="text/plain; charset=utf-8")
 
 

@@ -20,6 +20,52 @@ ROMAN = {
 }
 
 
+# Language names a caller may say when asking to switch, in Latin letters and in their own scripts.
+# Order matters: "hinglish" must be found before "hindi"/"english" can match inside a longer word.
+LANGUAGE_WORDS: list[tuple[str, tuple[str, ...]]] = [
+    ("hi-Latn", ("hinglish", "हिंग्लिश")),
+    ("ta-Latn", ("tanglish", "டங்கிலிஷ்")),
+    ("en", ("english", "angrezi", "angreji", "inglish", "इंग्लिश", "अंग्रेजी", "अंग्रेज़ी", "ஆங்கில", "இங்கிலீஷ்",
+            "ఇంగ్లీష్", "ఆంగ్ల", "ಇಂಗ್ಲಿಷ್", "ಆಂಗ್ಲ", "ഇംഗ്ലീഷ്")),
+    ("hi", ("hindi", "हिंदी", "हिन्दी")),
+    ("ta", ("tamil", "தமிழ்", "तमिल")),
+    ("te", ("telugu", "తెలుగు", "तेलुगु")),
+    ("kn", ("kannada", "ಕನ್ನಡ", "कन्नड़", "कन्नड")),
+    ("ml", ("malayalam", "മലയാളം", "मलयालम")),
+]
+
+
+_ALIASES = {"hinglish": "hi-Latn", "tanglish": "ta-Latn", "hindi": "hi", "tamil": "ta", "telugu": "te",
+            "kannada": "kn", "malayalam": "ml", "english": "en", "marathi": "mr", "bengali": "bn"}
+
+
+def normalise_language_code(code: str | None) -> str | None:
+    """'HI-latn' -> 'hi-Latn', 'hinglish' -> 'hi-Latn', 'ta-IN' -> 'ta'. None for empty input."""
+    c = (code or "").strip()
+    if not c:
+        return None
+    if c.lower() in _ALIASES:
+        return _ALIASES[c.lower()]
+    base, _, rest = c.partition("-")
+    return f"{base.lower()}-Latn" if rest.lower() == "latn" else base.lower()
+
+
+def requested_language(text: str) -> str | None:
+    """The language a caller names in this line ("English mein bolo" -> en), or None.
+
+    Used to allow a language switch only when the caller actually asked for one.
+    """
+    low = (text or "").lower()
+    for code, words in LANGUAGE_WORDS:
+        for w in words:
+            if w.isascii():
+                if re.search(rf"\b{w}\b", low):
+                    return code
+            elif w in low:
+                return code
+    return None
+
+
 def guess_language(text: str) -> str | None:
     """Language code, or None when there is too little to tell.
 

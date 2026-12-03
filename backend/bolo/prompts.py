@@ -60,13 +60,19 @@ def document_rule(form: FormSchema) -> str:
             "form. When you get a document check note, act on it.\n")
 
 
-LANGUAGE_NAMES = {"hi": "Hindi", "ta": "Tamil", "te": "Telugu", "ml": "Malayalam", "en": "English"}
+LANGUAGE_NAMES = {"hi": "Hindi", "hi-Latn": "Hinglish", "ta": "Tamil", "ta-Latn": "Tanglish", "te": "Telugu",
+                  "kn": "Kannada", "ml": "Malayalam", "mr": "Marathi", "bn": "Bengali", "en": "English"}
+
+# Keypad digits for the language menu. The voice bot (voice/brain.py KEYPAD_LANGUAGES) uses the same numbers.
+KEYPAD_LANGUAGES = {"1": "hi", "2": "hi-Latn", "3": "ta", "4": "ta-Latn", "5": "te", "6": "kn", "7": "ml",
+                    "8": "en"}
 ASK_LANGUAGE = ("\nLANGUAGE CHOICE: Start the call with exactly this short line: "
-                "\"Namaste! Hindi, Hinglish, Tamil ya English? Boliye, ya 1, 2, 3, 4 dabaiye.\" "
-                "Wait for the answer. When the caller names a language or presses a key "
-                "(1 Hindi = hi, 2 Hinglish = hi-Latn, 3 Tamil = ta, 4 English = en), call set_language with that "
-                "code and continue the whole call in that language, starting with what this call does and the first "
-                "question.\n")
+                "\"Namaste! Apni bhasha chuniye: Hindi 1, Hinglish 2, Tamil 3, Tanglish 4, Telugu 5, Kannada 6, "
+                "Malayalam 7, English 8. Ya bhasha ka naam boliye.\" "
+                "Wait for the answer. When the caller names a language or presses a key ("
+                + ", ".join(f"{k} {LANGUAGE_NAMES[c]} = {c}" for k, c in KEYPAD_LANGUAGES.items())
+                + "), call set_language with that code and continue the whole call in that language, starting "
+                "with what this call does and the first question.\n")
 
 
 _LANGUAGE_STYLE = {
@@ -83,15 +89,21 @@ BREVITY_RULE = ("\n\nSHORT REPLIES: at most 15 words per reply, one short senten
                 "read-back. Read-backs and the reference number may be longer.")
 
 
-def language_rule(lang: str | None) -> str:
+def language_rule(lang: str | None, locked: bool = False) -> str:
     """Pinned every turn: models drift into the language of the prompt's examples otherwise."""
     if not lang:
         return ""
-    name = LANGUAGE_NAMES.get(lang.split("-")[0], lang)
+    name = LANGUAGE_NAMES.get(lang, LANGUAGE_NAMES.get(lang.split("-")[0], lang))
     style = _LANGUAGE_STYLE.get(lang) or f"{name} only, in its own script"
-    return (f"\n\nREPLY LANGUAGE: {style}. Keep every reply in this language even if the caller's words arrive in "
-            "another script (speech recognition may write Hinglish in Devanagari). Switch only if the caller asks "
-            "for another language or speaks it for two turns in a row; then call set_language.")
+    if locked:
+        return (f"\n\nREPLY LANGUAGE (fixed by the organisation for this line): {style}. Always reply in {name}, "
+                "whatever language the caller uses or speech recognition writes their words in. Never call "
+                "set_language. If the caller asks for another language, say kindly in "
+                f"{name} that this line is in {name}, and continue.")
+    return (f"\n\nREPLY LANGUAGE: {style}. Keep every reply in this language even if the caller uses a few words "
+            "of another language or their words arrive in another script (speech recognition may write Hinglish "
+            "in Devanagari). Switch only when the caller asks by name for another language (\"English mein "
+            "bolo\", \"Tamil please\"); then call set_language.")
 
 
 def knowledge_rule(form: FormSchema) -> str:

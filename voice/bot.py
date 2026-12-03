@@ -100,8 +100,10 @@ def make_stt():
     if STT_ENGINE == "groq":  # hosted Whisper: fast, and no model in this machine's memory
         from pipecat.services.groq.stt import GroqSTTService
 
+        # pipecat's Groq default is English: Hindi/Tamil speech would come back translated. Start in the
+        # line's default language; make_stt_switcher moves it to the call's language once that is known.
         return GroqSTTService(api_key=os.environ["GROQ_API_KEY"], settings=GroqSTTService.Settings(
-            model=os.getenv("GROQ_STT_MODEL", "whisper-large-v3-turbo")))
+            model=os.getenv("GROQ_STT_MODEL", "whisper-large-v3-turbo"), language=Language(_lang(DEFAULT_LANG))))
     if STT_ENGINE == "sarvam":
         from pipecat.services.sarvam.stt import SarvamSTTService
 
@@ -187,6 +189,28 @@ def make_language_switcher(stt, tts):
 
             return SarvamTTSService.Settings(language=Language(f"{lang}-IN")) if lang in SARVAM_LANGS else None
         tts.set_language_hint(lang)  # Piper picks voices by script; the hint only splits Hindi/Marathi
+        return None
+
+    return switch
+
+
+def make_stt_switcher(stt):
+    """Called by the brain with the call's language (and whether it is fixed): transcribe in that language.
+
+    Returns a settings delta for STT services changed by frame (Groq), or None when set directly.
+    Hinglish/Tanglish transcribe as Hindi/Tamil; the backend asks the model to answer in Roman letters.
+    """
+
+    def switch(code: str, locked: bool):
+        lang = _lang(code)
+        if hasattr(stt, "set_language_lock"):  # local Whisper: per-utterance detection off while known
+            stt.set_language_lock(lang if locked else None)
+            stt.set_language_hint(lang)
+            return None
+        if STT_ENGINE == "groq":
+            from pipecat.services.groq.stt import GroqSTTService
+
+            return GroqSTTService.Settings(language=Language(lang))
         return None
 
     return switch
@@ -324,7 +348,8 @@ async def run_bot(transport, channel: str, caller: str | None = None) -> None:
     brain = BackendBrain(API_URL, None, tts_settings_for=make_language_switcher(stt, tts),
                          on_call_over=on_call_over,
                          language_of_last_turn=lambda: getattr(stt, "last_language", None),
-                         pace_settings_for=pace_settings_for)
+                         pace_settings_for=pace_settings_for,
+                         stt_settings_for=make_stt_switcher(stt))
 
     pipeline = Pipeline([
         transport.input(),

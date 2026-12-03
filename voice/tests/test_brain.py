@@ -141,7 +141,7 @@ def test_keypad_digit_maps_to_language():
     from brain import keypad_language
 
     assert keypad_language("1") == ("hi", "Hindi") and keypad_language("2") == ("hi-Latn", "Hinglish")
-    assert keypad_language("3") == ("ta", "Tamil") and keypad_language("4") == ("en", "English")
+    assert keypad_language("3") == ("ta", "Tamil") and keypad_language("8") == ("en", "English")
     assert keypad_language("9") is None
 
 

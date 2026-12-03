@@ -21,6 +21,7 @@ from pipecat.frames.frames import (
     LLMFullResponseEndFrame,
     LLMFullResponseStartFrame,
     LLMTextFrame,
+    STTUpdateSettingsFrame,
     TTSUpdateSettingsFrame,
     UserTurnResponseCancelFrame,
 )
@@ -40,11 +41,13 @@ def last_user_text(messages: list) -> str | None:
     return None
 
 
-KEYPAD_LANGUAGES = {"1": ("hi", "Hindi"), "2": ("hi-Latn", "Hinglish"), "3": ("ta", "Tamil"), "4": ("en", "English")}
+# Same digits as the backend's spoken menu (backend/bolo/prompts.py KEYPAD_LANGUAGES).
+KEYPAD_LANGUAGES = {"1": ("hi", "Hindi"), "2": ("hi-Latn", "Hinglish"), "3": ("ta", "Tamil"), "4": ("ta-Latn", "Tanglish"),
+                    "5": ("te", "Telugu"), "6": ("kn", "Kannada"), "7": ("ml", "Malayalam"), "8": ("en", "English")}
 
 
 def keypad_language(digit: str) -> tuple[str, str] | None:
-    """Keypad choice at the start of a call: 1 Hindi, 2 Tamil, 3 English."""
+    """Keypad choice at the start of a call (1-8, see KEYPAD_LANGUAGES)."""
     return KEYPAD_LANGUAGES.get(digit)
 
 
@@ -63,6 +66,7 @@ class BackendBrain(FrameProcessor):
         http: httpx.AsyncClient | None = None,
         language_of_last_turn: Callable[[], str | None] | None = None,
         pace_settings_for: Callable[[str], object | None] | None = None,
+        stt_settings_for: Callable[[str, bool], object | None] | None = None,
         **kwargs,
     ) -> None:
         super().__init__(**kwargs)
@@ -78,6 +82,8 @@ class BackendBrain(FrameProcessor):
         self._pace_settings_for = pace_settings_for
         self._pace = "normal"
         self._forced_lang: str | None = None
+        self._stt_settings_for = stt_settings_for
+        self._stt_language: tuple[str, bool] | None = None  # (language, locked) the STT was last set to
 
     def set_call_id(self, call_id: str) -> None:
         self._call_id = call_id
@@ -121,10 +127,13 @@ class BackendBrain(FrameProcessor):
             self._greeted = True
         else:
             url, body = f"{self._api}/api/calls/{self._call_id}/turn", {"text": text}
-            lang = self._forced_lang or (self._turn_language() if self._turn_language else None)
+            forced = self._forced_lang
+            lang = forced or (self._turn_language() if self._turn_language else None)
             self._forced_lang = None
             if lang:
                 body["lang"] = lang  # language speech-to-text heard; the backend shows it live
+            if lang and lang == forced:
+                body["lang_source"] = "keypad"  # the caller's own choice, not a guess
             logger.info(f"caller: {text}")
 
         await self.push_frame(LLMFullResponseStartFrame())
@@ -147,6 +156,14 @@ class BackendBrain(FrameProcessor):
         except httpx.HTTPError:
             return
         lang = snap.get("language")
+        locked = bool(snap.get("language_locked"))
+        if lang and (lang, locked) != self._stt_language and self._stt_settings_for:
+            # Transcribe in the call's language from now on, so a few English words never flip the call.
+            self._stt_language = (lang, locked)
+            delta = self._stt_settings_for(lang, locked)
+            if delta is not None:
+                logger.info(f"speech recognition language -> {lang}{' (fixed)' if locked else ''}")
+                await self.push_frame(STTUpdateSettingsFrame(delta=delta), FrameDirection.UPSTREAM)
         if lang and lang != self._language and self._tts_settings_for:
             settings = self._tts_settings_for(lang)
             if settings is not None:

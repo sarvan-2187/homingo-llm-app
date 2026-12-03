@@ -35,6 +35,7 @@ SCRIPTS: list[tuple[int, int, str]] = [
     (0x0D00, 0x0D7F, "ml"),  # Malayalam
     (0x0600, 0x06FF, "ur"),  # Arabic script (Urdu)
 ]
+_WARNED: set[str] = set()  # languages already warned about (no Piper voice)
 SAME_SCRIPT = {"mr": "hi"}  # languages that share a script with another
 
 _VOICE_CACHE: dict[tuple[str, bool], object] = {}  # shared by all calls in this process
@@ -83,6 +84,10 @@ class ScriptAwarePiperTTS(PiperTTSService):
         lang = script_language(text)
         if self._hint and SAME_SCRIPT.get(self._hint) == lang:
             lang = self._hint
+        if lang not in self._voices_by_lang and lang not in _WARNED:
+            _WARNED.add(lang)
+            logger.warning(f"Piper has no voice for '{lang}': it will sound wrong. Use TTS_ENGINE=edge for this "
+                           "language (or set PIPER_VOICES).")
         return self._voices_by_lang.get(lang) or self._voices_by_lang["en"]
 
     def _load(self, voice: str):

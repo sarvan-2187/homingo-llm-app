@@ -146,7 +146,7 @@ def test_greeting_asks_language_when_line_is_ask():
     from bolo.schema import load_form
 
     p = build_system_prompt(load_form("delivery_partner_v1"), "ask")
-    assert "Hindi, Hinglish, Tamil ya English" in p and "1, 2, 3" in p
+    assert "Hindi 1, Hinglish 2, Tamil 3, Tanglish 4" in p and "English 8" in p
 
 
 def test_active_language_drives_greeting(client, tmp_path, monkeypatch):
@@ -159,7 +159,7 @@ def test_active_language_drives_greeting(client, tmp_path, monkeypatch):
     assert "Default greeting language: Tamil" in api.state.calls[cid].agent.system
     client.put("/api/active-language", json={"language": "ask"})
     cid = client.post("/api/calls", json={}).json()["call_id"]
-    assert "Hindi, Hinglish, Tamil ya English" in api.state.calls[cid].agent.system
+    assert "Hindi 1, Hinglish 2" in api.state.calls[cid].agent.system
 
 
 def test_bad_language_422(client):

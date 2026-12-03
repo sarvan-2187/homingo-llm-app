@@ -24,6 +24,7 @@ import {
   Cpu,
   FileText,
   Languages,
+  Lock,
   Maximize2,
   MessageCircle,
   MessageSquareText,
@@ -517,7 +518,12 @@ function LiveCall({ call }: { call: Call }) {
             <span className="text-lg font-semibold">{callerName(call)}</span>
             <span className="font-mono text-xs text-stone-400">{call.id}</span>
             <StatusPill status={call.status} />
-            <LanguageBadge language={call.language} ended={call.status !== "active"} />
+            <LanguageBadge
+              language={call.language}
+              ended={call.status !== "active"}
+              locked={call.language_locked}
+              heard={call.heard_language}
+            />
             {call.org_sources?.length ? (
               <span
                 title={Array.from(new Set(call.org_sources)).join("\n")}
@@ -950,19 +956,29 @@ function LanguageBadge({
   language,
   big = false,
   ended = false,
+  locked = false,
+  heard = null,
 }: {
   language: string | null;
   big?: boolean;
   ended?: boolean;
+  locked?: boolean;
+  heard?: string | null;
 }) {
+  const differs = heard && language && heard.split("-")[0] !== language.split("-")[0];
   return (
     <span
+      title={
+        (locked ? "Fixed for this line: the call stays in this language." : "Changes only if the caller asks.") +
+        (differs ? ` Speech recognition last heard ${langName(heard)}; the call language did not change.` : "")
+      }
       key={language ?? "none"}
       className={`animate-pop inline-flex items-center gap-1.5 rounded-full bg-sky-600 font-bold text-white shadow ${
         big ? "px-6 py-2 text-3xl" : "px-3.5 py-1 text-base"
       }`}
     >
       <Languages size={big ? 28 : 16} /> {language || !ended ? langName(language) : "Language unknown"}
+      {locked && <Lock size={big ? 22 : 13} aria-label="fixed" />}
     </span>
   );
 }

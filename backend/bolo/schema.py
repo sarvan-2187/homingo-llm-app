@@ -273,7 +273,8 @@ def set_active_form_id(form_id: str) -> None:
     _ACTIVE_FILE.write_text(form_id)
 
 
-LINE_LANGUAGES = ("ask", "hi", "ta", "te", "ml", "en")
+# Every language the landing page promises. "ask" = the caller picks from a keypad menu at the start.
+LINE_LANGUAGES = ("ask", "hi", "hi-Latn", "ta", "ta-Latn", "te", "kn", "ml", "en")
 DEFAULT_LANGUAGE = "hi"
 _LANGUAGE_FILE = FORMS_DIR / ".language"
 
@@ -289,7 +290,18 @@ def get_active_language() -> str:
     return DEFAULT_LANGUAGE
 
 
+def line_language_fixed() -> bool:
+    """True when someone chose a language for the line on the dashboard (not "ask", not the unset default)."""
+    try:
+        return _LANGUAGE_FILE.read_text().strip() in LINE_LANGUAGES[1:]
+    except OSError:
+        return False
+
+
 def set_active_language(lang: str) -> None:
+    from .lang import normalise_language_code
+
+    lang = "ask" if (lang or "").strip().lower() == "ask" else (normalise_language_code(lang) or "")
     if lang not in LINE_LANGUAGES:
         raise ValueError(f"language must be one of {', '.join(LINE_LANGUAGES)}")
     _LANGUAGE_FILE.write_text(lang)

@@ -85,7 +85,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "set_language",
-        "description": "Record the caller's main language as a code: hi, ta, te, kn, ml, mr, bn, en, or hi-Latn for Hinglish (Hindi in Roman letters mixed with English), ta-Latn for Tanglish. Call when you first detect it or when the caller asks to change.",
+        "description": "Record the caller's language as a code: hi, ta, te, kn, ml, mr, bn, en, or hi-Latn for Hinglish (Hindi in Roman letters mixed with English), ta-Latn for Tanglish. Call it once when the caller first picks or you first detect their language. After that, call it ONLY when the caller asks by name for another language (\"English mein bolo\"). Never switch because the caller used a few words of another language.",
         "input_schema": {
             "type": "object",
             "properties": {"language": {"type": "string"}},
@@ -194,8 +194,7 @@ def run_tool(session: CallSession, name: str, args: dict[str, Any]) -> str:
             result = {"label": f.label, "help": f.help or "No extra help. Explain the label in simple words.",
                       "options": f.options}
         elif name == "set_language":
-            session.set_language(args["language"])
-            result = {"ok": True}
+            result = _set_language(session, str(args.get("language", "")))
         elif name == "request_document":
             result = _request_document(session, args.get("doc_type", "any_photo_id"))
         elif name == "submit_form":
@@ -351,6 +350,26 @@ def _nudge_id_step(session: CallSession) -> None:
             session.add_note("You have just sent the caller an SMS link (also on screen) to take a photo of their "
                              f"{session.doc_link['doc_type'].replace('_', ' ')}. Explain it in one short sentence: open the link, "
                              "take the photo, then say done; or say skip. Then continue with the next question.")
+
+
+def _set_language(session: CallSession, wanted: str) -> dict[str, Any]:
+    """The model may set the first language; later it may switch only when the caller named the new one."""
+    from .lang import normalise_language_code, requested_language
+    from .prompts import LANGUAGE_NAMES
+
+    code = normalise_language_code(wanted)
+    current = session.language
+    name = LANGUAGE_NAMES.get(current or "", current)
+    finer_label = bool(current and "-" in current and code == current.split("-")[0])  # hi-Latn, model says hi
+    if session.language_locked and code != current and not finer_label:
+        return {"ok": False, "error": f"The language is fixed to {name} for this line. Keep replying in {name}."}
+    if current and code and code != current and not finer_label:
+        said = " ".join(t.text for t in session.transcript[-2:] if t.role == "caller")
+        asked = requested_language(said)
+        if asked is None or asked.split("-")[0] != code.split("-")[0]:
+            return {"ok": False, "error": f"The caller did not ask to change language. Keep replying in {name}."}
+    session.set_language(code or "", source="model")
+    return {"ok": True, "language": session.language}
 
 
 _FILLER = {"the", "a", "of", "in", "mein", "me", "hai", "hoon", "hu", "se", "ka", "ki", "ke", "and", "is"}
