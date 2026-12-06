@@ -24,3 +24,6 @@ forms/.codes.json
 backend/sms_count.json
 forms/.webhooks.json
 .playwright-mcp/
+
+# demo video work (large media, raw footage)
+edit-room/
