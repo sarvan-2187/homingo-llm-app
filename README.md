@@ -27,9 +27,30 @@ Bolo asks one question at a time, reads every answer back, fills the form (even 
 form, typed live in the browser), submits it and sends an SMS receipt. Organisations watch calls live,
 set each application's status, and the applicant gets an SMS in their language.
 
-- **Demo video:** _add your link here (YouTube, Loom or Google Drive)_
-- **Live link:** [bolo-agent.vercel.app](https://bolo-agent.vercel.app)
-- Docs: [Architecture](docs/ARCHITECTURE.md) · [Configuration](docs/CONFIGURATION.md) · [API](docs/API.md)
+| | |
+|---|---|
+| **Demo video** | _add your link here (YouTube, Loom or Google Drive)_ |
+| **Live site** | [bolo-agent.vercel.app](https://bolo-agent.vercel.app) |
+| **Demo organisation websites** | [bolo-farmer-org.vercel.app](https://bolo-farmer-org.vercel.app) · [bolo-demo-org.vercel.app](https://bolo-demo-org.vercel.app) |
+| **Demo Tally forms** | [Seed subsidy (tally.so/r/o9Mg11)](https://tally.so/r/o9Mg11) · [Hackathon team (tally.so/r/Vp5DzJ)](https://tally.so/r/Vp5DzJ) |
+| **Docs** | [Architecture](docs/ARCHITECTURE.md) · [Configuration](docs/CONFIGURATION.md) · [API](docs/API.md) · [Live demo runbook](docs/DEMO.md) |
+
+## The two demos in the video
+
+<!-- GIFS -->
+
+| | A farmer on a feature phone | A student registering a team |
+|---|---|---|
+| Organisation (demo) | Hariyali Kisan Sahayata Samiti | Bolo Demo Org |
+| Website Olostep reads | [bolo-farmer-org.vercel.app](https://bolo-farmer-org.vercel.app) | [bolo-demo-org.vercel.app](https://bolo-demo-org.vercel.app) |
+| Tally form pasted into Bolo | [tally.so/r/o9Mg11](https://tally.so/r/o9Mg11) (seed subsidy, Kharif 2027) | [tally.so/r/Vp5DzJ](https://tally.so/r/Vp5DzJ) (hackathon team) |
+| The call | Hindi. "बीज सहायता" finds the form; "अपनी / Own land" options match either language | Hinglish. Email spelled back letter by letter |
+| Olostep | "बीज कब मिलेगा?" answered from the website | The prize question answered from the website |
+| Crustdata | The seed company's official name, confirmed by the caller | The college's official name, confirmed by the caller |
+
+To try them: sign in at `/login` as `admin@hariyali.demo` or `admin@demoorg.demo` (password `bolo-demo`),
+press **Learn** with the website, paste the Tally link under **Add forms from links**, open the form,
+then call 9595. In the video the calls are a simulation of this flow, with recorded voices.
 
 <p align="center">
   <img src="docs/images/landing.jpg" alt="Bolo landing page" width="49%">
@@ -188,8 +209,8 @@ Set `OLOSTEP_API_KEY` in `backend/.env`. Several keys can be given, comma separa
 credits, rejected or rate limited, Bolo moves to the next. The dashboard shows which key is in use.
 
 Olostep is how Bolo learns about the organisation behind each form. It runs only before and after
-calls, never while a caller waits. Set `OLOSTEP_API_KEY` in `backend/.env` (free trial: 500 requests);
-the dashboard's Olostep panel shows credits used.
+calls, never while a caller waits (free trial: 500 requests); the dashboard's Olostep panel shows
+credits used.
 
 - **Paste a link, get a phone line:** paste a careers or admission page; `POST /v1/scrapes` with
   `llm_extract` returns the application questions, Bolo publishes a branded phone form and makes it live.
