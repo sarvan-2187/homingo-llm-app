@@ -139,8 +139,14 @@ def import_tally(html: str, url: str) -> dict[str, Any]:
     for what, item in order:
         if what == "input":
             blk, label, kind, pg = item
-            fid = b.add(label, kind, bool((blk.get("payload") or {}).get("isRequired")),
+            pl = blk.get("payload") or {}
+            fid = b.add(label, kind, bool(pl.get("isRequired")),
                         {"id": blk["groupUuid"], "kind": kind, "page": pg}, bare_label=title_of(blk, blocks))
+            if kind == "number":  # keep Tally's limits, so the call re-asks instead of Tally refusing at submit
+                for key in ("min", "max"):
+                    cap = key.capitalize()
+                    if pl.get(f"has{cap}Number") and pl.get(f"{key}Number") is not None:
+                        b.fields[-1][key] = pl[f"{key}Number"]
             block_field[blk["uuid"]] = fid
         else:
             g = groups[item]

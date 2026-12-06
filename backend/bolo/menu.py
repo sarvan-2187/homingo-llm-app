@@ -27,6 +27,16 @@ SYNONYMS = {
     "padhai": "course education admission", "course": "course education admission", "admission": "admission course",
     "college": "admission education", "class": "course", "skill": "skill course",
     "scholarship": "scholarship", "clinic": "clinic health", "doctor": "clinic health",
+    # farmers, often on a basic phone: Whisper may write Hindi in Devanagari or in Latin letters
+    "beej": "beej seed sahayata subsidy", "bij": "beej seed", "seed": "beej seed", "seeds": "beej seed",
+    "sahayata": "sahayata subsidy", "subsidy": "sahayata subsidy", "anudan": "sahayata subsidy",
+    "kisan": "kisan seed farmer", "farmer": "kisan seed farmer", "kheti": "kisan seed farmer",
+    "fasal": "kisan seed kharif", "kharif": "kharif seed", "yojana": "yojana scheme", "scheme": "yojana scheme",
+    "बीज": "beej seed sahayata subsidy", "सहायता": "sahayata subsidy", "सब्सिडी": "sahayata subsidy",
+    "अनुदान": "sahayata subsidy", "किसान": "kisan seed farmer", "खेती": "kisan seed farmer",
+    "फसल": "kisan seed kharif", "खरीफ": "kharif seed", "योजना": "yojana scheme",
+    # Whisper writes Hinglish in Devanagari too ("हैकाथौन रजिस्ट्रेशन")
+    "हैकाथॉन": "hackathon", "हैकाथौन": "hackathon", "हैकथॉन": "hackathon", "रजिस्ट्रेशन": "registration",
 }
 
 
@@ -37,7 +47,8 @@ def menu_forms() -> list[FormSchema]:
 
 
 def _words(text: str) -> set[str]:
-    return {w for w in re.findall(r"[a-z]+", (text or "").lower()) if len(w) >= 3 and w not in GENERIC}
+    # Latin words and Devanagari words (a farmer's "बीज सहायता" must match as well as "beej sahayata")
+    return {w for w in re.findall(r"[a-z]+|[ऀ-ॿ]+", (text or "").lower()) if len(w) >= 3 and w not in GENERIC}
 
 
 def _form_words(f: FormSchema) -> set[str]:
@@ -85,7 +96,7 @@ def pick_result(form: FormSchema | None, forms: list[FormSchema], said: str = ""
             names = " or ".join(f"{f.organisation or 'Bolo'} {f.title}" for f in close)
             return {"ok": False, "say": f"Ask one short question: did they mean {names}? Never read a longer list."}
         return {"ok": False, "say": "Ask again in one short question what they want to apply for: a job, a house "
-                                    "to rent, a course, or something else. Never read a list."}
+                                    "to rent, a course, seeds for their farm, or something else. Never read a list."}
     return {"ok": True, "form_id": form.form_id,
             "say": f"Say in one short sentence that you are connecting them to {form.organisation or form.title}. "
                    "Do not ask anything else."}
@@ -102,7 +113,8 @@ This is a PHONE CALL: 1-2 short sentences, no lists or symbols, numbers said as 
 language and script (default greeting language: {lang}).
 
 1. Greet in one short line and ask one open question: "Aap kis cheez ke liye apply karna chahte hain?"
-(in the caller's language: a job, a house to rent, a course...). NEVER read out a list of organisations or forms.
+(in the caller's language: a job, a house to rent, a course, seeds for the farm...). NEVER read out a list of
+organisations or forms.
 2. When they answer, call pick_form with exactly what they said. If it is unclear, pick_form tells you the two or
 three closest matches to ask about. If a note says they have an unfinished application, offer to continue it first.
 Open forms (for your matching only, do not read them out): {items}

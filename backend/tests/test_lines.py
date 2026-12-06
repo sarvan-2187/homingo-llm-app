@@ -156,3 +156,17 @@ def test_code_route_owner_only(staff_client):
                  json={"code": "9595"}).status_code == 422
     forms = c.get("/api/forms", headers=_h(c, "admin@nesteasy.demo")).json()
     assert {f["form_id"]: f["code"] for f in forms}["rental_application_v1"] == "7002"
+
+
+def test_farmer_reaches_the_seed_form_in_hindi_or_latin_letters():
+    fs = menu.menu_forms()
+    seed = fs[0].model_copy(update={"form_id": "seed", "organisation": "Hariyali Kisan Sahayata Samiti",
+                                    "title": "DEMO Beej Sahayata Yojana, Kharif 2027 · Seed Subsidy Application"})
+    fs = fs + [seed]
+    for said in ("बीज सहायता", "beej sahayata chahiye", "mujhe kheti ke liye beej chahiye", "किसान योजना"):
+        assert menu.match_choice(said, fs) is seed, said
+    hack = fs[0].model_copy(update={"form_id": "hack", "organisation": "Bolo Demo Org",
+                                    "title": "DEMO Hackathon Team Registration (Bolo sample form)"})
+    assert menu.match_choice("मुझे हैकाथौन रजिस्ट्रेशन करना है।", fs + [hack]) is hack
+    rental =next(f for f in fs if f.form_id == "rental_application_v1")
+    assert menu.rank_choices("ghar kiraye pe chahiye", fs)[0] is rental

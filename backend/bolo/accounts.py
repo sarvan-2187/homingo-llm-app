@@ -13,9 +13,11 @@ from typing import Any, Callable, Literal
 
 from . import sms
 
-DEMO_ORGS = {"swiftdrop": "SwiftDrop", "nesteasy": "NestEasy", "skillup": "SkillUp", "bolo": "Bolo demo"}
+DEMO_ORGS = {"swiftdrop": "SwiftDrop", "nesteasy": "NestEasy", "skillup": "SkillUp", "bolo": "Bolo demo",
+             "hariyali": "Hariyali Kisan Sahayata Samiti", "demoorg": "Bolo Demo Org"}
 DEMO_STAFF = {"admin@swiftdrop.demo": ("swiftdrop", "staff"), "admin@nesteasy.demo": ("nesteasy", "staff"),
-              "admin@skillup.demo": ("skillup", "staff"), "super@bolo.demo": ("bolo", "superadmin")}
+              "admin@skillup.demo": ("skillup", "staff"), "admin@hariyali.demo": ("hariyali", "staff"),
+              "admin@demoorg.demo": ("demoorg", "staff"), "super@bolo.demo": ("bolo", "superadmin")}
 DEMO_PASSWORD = "bolo-demo"
 DEMO_CODE = "123456"
 DEMO_APPLICANTS = ("9000000001", "9000000002")

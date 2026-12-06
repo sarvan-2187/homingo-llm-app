@@ -143,3 +143,23 @@ async def test_suggest_skips_long_values():
         assert await crustdata.suggest(s, "college", "I study at a small college near my home in the old town area") is None
     finally:
         crustdata.set_client(None)
+
+
+def test_tally_number_limits_are_kept():
+    import json as _json
+    import re as _re
+
+    m = _re.search(r'(<script id="__NEXT_DATA__"[^>]*>)(.*?)(</script>)', TALLY, _re.S)
+    d = _json.loads(m.group(2))
+    blocks = d["props"]["pageProps"]["blocks"]
+    blocks.insert(1, {"type": "TITLE", "uuid": "t9", "groupUuid": "t9", "payload": {"safeHTMLSchema": [["Land in acres"]]}})
+    blocks.insert(2, {"type": "INPUT_NUMBER", "uuid": "n9", "groupUuid": "n9",
+                      "payload": {"isRequired": True, "hasMinNumber": True, "minNumber": 0.1, "hasMaxNumber": True,
+                                  "maxNumber": 5}})
+    form = formimport.import_tally(TALLY[:m.start(2)] + _json.dumps(d) + TALLY[m.end(2):], "https://tally.so/r/x")
+    f = next(x for x in form["fields"] if x["type"] == "number")
+    assert (f["min"], f["max"]) == (0.1, 5)
+    field = schema.FormField.model_validate(f)
+    with pytest.raises(schema.ValidationError):
+        schema.normalise(field, "7")
+    assert schema.normalise(field, "2.5") == "2.5"

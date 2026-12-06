@@ -526,3 +526,15 @@ def test_email_read_back_spells_the_name_part():
 
     assert read_back("email", "ravi.kumar@gmail.com", "en") == "r a v i dot k u m a r at gmail dot com"
     assert read_back("email", "a_1@iitm.ac.in", "hi") == "a underscore 1 at i i t m dot a c dot i n"
+
+
+def test_bilingual_options_and_spoken_yes_no():
+    land = FormField(id="l", label="Land type", type="choice", options=["अपनी / Own land", "पट्टे पर / Leased"])
+    assert normalise(land, "own  land") == "अपनी / Own land"
+    assert normalise(land, "पट्टे पर") == "पट्टे पर / Leased"
+    assert normalise(land, "अपनी / Own land") == "अपनी / Own land"
+    consent = FormField(id="c", label="I confirm", type="choice", options=["yes", "no"])
+    assert normalise(consent, "हाँ") == "yes" and normalise(consent, "nahi") == "no"
+    assert normalise(FormField(id="h", label="H", type="choice", options=["haan", "nahi"]), "haan") == "haan"
+    with pytest.raises(ValidationError):
+        normalise(land, "Own")

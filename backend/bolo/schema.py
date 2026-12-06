@@ -87,6 +87,11 @@ def _digits(value: str) -> str:
     return re.sub(r"\D", "", value)
 
 
+# Spoken yes/no for "yes"/"no" options (an imported Tally consent checkbox), in Hindi as well as English
+YES_NO = {"haan": "yes", "han": "yes", "haan ji": "yes", "ji haan": "yes", "ji": "yes", "हाँ": "yes", "हां": "yes",
+          "जी हाँ": "yes", "जी": "yes", "nahi": "no", "nahin": "no", "नहीं": "no", "जी नहीं": "no"}
+
+
 _NOT_A_NAME = re.compile(
     r"\d|\b(rupees?|rs|inr|lakhs?|thousand|hundred|crore|twenty|thirty|forty|fifty|hazaar|hazar|lakh)\b", re.I)
 
@@ -178,8 +183,11 @@ def normalise(field: FormField, raw: object) -> str:
 
     if field.type == "choice":
         options = field.options or []
+        said = " ".join(value.lower().split())
+        tries = {said, YES_NO.get(said, said)}
         for opt in options:
-            if value.lower() == opt.lower():
+            # a bilingual option ("अपनी / Own land") also matches either half ("own land", "अपनी")
+            if tries & {" ".join(p.lower().split()) for p in [opt, *opt.split("/")]}:
                 return opt
         raise ValidationError(f"'{value}' is not an option. Choose one of: {', '.join(options)}.")
 
