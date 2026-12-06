@@ -29,7 +29,7 @@ set each application's status, and the applicant gets an SMS in their language.
 
 | | |
 |---|---|
-| **Demo video** | _add your link here (YouTube, Loom or Google Drive)_ |
+| **Demo video** | [youtu.be/qOaGTNbRIOo](https://youtu.be/qOaGTNbRIOo) |
 | **Live site** | [bolo-agent.vercel.app](https://bolo-agent.vercel.app) |
 | **Demo organisation websites** | [bolo-farmer-org.vercel.app](https://bolo-farmer-org.vercel.app) · [bolo-demo-org.vercel.app](https://bolo-demo-org.vercel.app) |
 | **Demo Tally forms** | [Seed subsidy (tally.so/r/o9Mg11)](https://tally.so/r/o9Mg11) · [Hackathon team (tally.so/r/Vp5DzJ)](https://tally.so/r/Vp5DzJ) |
