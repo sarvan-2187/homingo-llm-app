@@ -37,7 +37,11 @@ set each application's status, and the applicant gets an SMS in their language.
 
 ## The two demos in the video
 
-<!-- GIFS -->
+| Pasting the website and the Tally link | The farmer's call filling the form | Crustdata checking the seed company |
+|---|---|---|
+| <img src="docs/images/gifs/paste-links.gif" alt="Pasting the organisation's website and Tally link into Bolo Forms" width="100%"> | <img src="docs/images/gifs/farmer-call.gif" alt="A Hindi call from a keypad phone filling the seed-subsidy Tally form" width="100%"> | <img src="docs/images/gifs/crustdata.gif" alt="Crustdata returning the seed company's official name during the call" width="100%"> |
+| **The student's call filling the form** | **The live dashboard** | **Tracking the application on the phone** |
+| <img src="docs/images/gifs/student-call.gif" alt="A Hinglish call filling the hackathon registration form" width="100%"> | <img src="docs/images/gifs/live-dashboard.gif" alt="The organisation dashboard with the live call, English translation and answers turning green" width="100%"> | <img src="docs/images/gifs/track-on-phone.gif" alt="The student tracking the application by its reference number on a phone" width="100%"> |
 
 | | A farmer on a feature phone | A student registering a team |
 |---|---|---|
