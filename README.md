@@ -144,9 +144,26 @@ flowchart LR
 | Live form fill | Playwright driving Chrome |
 | Building the project | Claude Code (Anthropic) as a coding assistant |
 
-## Install and run (Mac, about 10 minutes)
+## Setup options
 
-Needs Python 3.13 with [uv](https://docs.astral.sh/uv/), Node 20+, and Docker Desktop for phone calls.
+Pick the row that matches what you want to see. Each one builds on the row above it.
+
+| Option | What you get | What you need |
+|---|---|---|
+| **A. Try it online** | Website, sign-in, dashboards, Forms, Apply, Track | A browser: [bolo-agent.vercel.app](https://bolo-agent.vercel.app) |
+| **B. Run it locally, call in the browser** | Everything in A, plus a voice call from your laptop's mic | Python 3.12+ with [uv](https://docs.astral.sh/uv/), Node 20+, one free AI key |
+| **C. Call from a real phone** | Dial 9595 from a phone on the same Wi-Fi | B, plus Docker Desktop (Mac) or Docker (Linux), and Linphone or Zoiper on the phone |
+| **D. Local speech on a GPU** | Whisper runs on your own NVIDIA GPU | B on Linux with an NVIDIA GPU |
+| **E. Fill a real Tally or Google form live** | Chrome types each answer into the form during the call | B, plus Chrome |
+| **F. Paper forms** | A scanned form becomes a phone form | B, plus a laptop with an NVIDIA GPU for the OCR service |
+| **G. Put it online yourself** | Your own copy of A | Free Render and Vercel accounts |
+
+### A. Try it online
+
+Open [bolo-agent.vercel.app](https://bolo-agent.vercel.app). Sign in at `/login` as `admin@hariyali.demo` or
+`admin@demoorg.demo` (password `bolo-demo`). Calls don't run on the hosted site: they need option B or C.
+
+### B. Run it locally, call in the browser (about 10 minutes)
 
 ```bash
 # 1. Backend
@@ -156,15 +173,34 @@ uv run uvicorn bolo.api:app --host 0.0.0.0 --port 8000
 
 # 2. Website and dashboard (new terminal)
 cd frontend
-cp .env.example .env.local
-npm install && npm run dev    # http://localhost:3000
+npm install && npm run dev    # http://localhost:3000 (talks to localhost:8000 by default)
 
-# 3. Voice (new terminal): browser call
+# 3. Voice (new terminal)
 cd voice
-cp .env.example .env          # STT_ENGINE=groq + GROQ_API_KEY, TTS_ENGINE=edge
-uv run --extra mac bot.py     # talk at http://localhost:7860/client
+cp .env.example .env          # set STT_ENGINE=groq, GROQ_API_KEY and TTS_ENGINE=edge
+uv run --extra mac bot.py     # Mac; on Linux use --extra linux
+```
 
-# 4. Phone calls from a real phone (optional)
+Talk to Bolo at `http://localhost:7860/client`.
+
+**Speech engines** (set in `voice/.env`):
+
+| Setting | Choices | Key needed |
+|---|---|---|
+| `STT_ENGINE` (listening) | `groq`: hosted Whisper, fast, the easiest start · `mlx`: on an Apple Silicon Mac · `whisper`: on an NVIDIA GPU · `sarvam`: hosted | `GROQ_API_KEY` for groq, `SARVAM_API_KEY` for sarvam |
+| `TTS_ENGINE` (speaking) | `edge`: Microsoft Indian voices, free · `azure`: the same voices with your own key · `sarvam`: hosted, all Indian languages · `piper`: offline, no Kannada voice | `AZURE_SPEECH_KEY` for azure, `SARVAM_API_KEY` for sarvam |
+
+**AI providers** (set in `backend/.env`): Bolo tries `LLM_PROVIDERS` in order and skips any without a
+key: Gemini, Groq, OpenRouter, then Claude. One free Gemini or Groq key is enough. Several keys can be
+given, comma separated. Sponsor tools are optional: `OLOSTEP_API_KEY` for websites and form links,
+`CRUSTDATA_API_KEY` for official college and company names. See [Configuration](docs/CONFIGURATION.md)
+for every setting.
+
+### C. Call from a real phone
+
+On a Mac, after option B:
+
+```bash
 voice/asterisk/mac/up.sh      # Asterisk in Docker + two phone bots; prints softphone logins
 ```
 
@@ -172,16 +208,34 @@ On a phone on the same Wi-Fi, install Linphone, add the SIP account from
 `voice/asterisk/mac/softphones.txt`, then dial **9595** (applicants), **4444** (organisations) or a
 form's code. Run `up.sh` again after changing networks, and `up.sh stop` to stop.
 
-**Tests:** `cd backend && uv run pytest` · `cd voice && uv run pytest` · `cd filler && uv run pytest` ·
-`cd frontend && npx tsc --noEmit && npm run lint`. All run offline with fake AI providers.
+For a real phone number, add a SIP trunk in `voice/asterisk/config/pjsip.conf`.
 
-Linux with an NVIDIA GPU (local Whisper):
+### D. Local speech on a GPU (Linux with NVIDIA)
+
 ```bash
 cd voice && uv sync --extra linux
 uv run --extra linux bot.py                    # STT_ENGINE=whisper
 cd asterisk && docker compose up -d && cd .. && ./run_sip.sh
 ```
-For a real phone number, add a SIP trunk in `voice/asterisk/config/pjsip.conf`.
+
+### E. Fill a real Tally or Google form live
+
+See [Live form fill: phone + two laptops](#live-form-fill-phone--two-laptops) below.
+
+### F. Paper forms
+
+Run the OCR service from [ocr/README.md](ocr/README.md) on a laptop with an NVIDIA GPU, then set
+`OCR_URL` and the same `OCR_TOKEN` in `backend/.env`. On the Forms page, choose "Upload a scanned blank
+form" to turn a paper form into a phone form.
+
+### G. Put it online yourself
+
+See [Deploy](#deploy-free-render--vercel-no-card) below.
+
+### Tests
+
+`cd backend && uv run pytest` · `cd voice && uv run pytest` · `cd filler && uv run pytest` ·
+`cd frontend && npx tsc --noEmit && npm run lint`. All run offline with fake AI providers.
 
 ## Deploy (free: Render + Vercel, no card)
 
