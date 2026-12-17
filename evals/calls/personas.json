@@ -1,0 +1,51 @@
+[
+  {
+    "id": "delivery-hindi",
+    "form_id": "delivery_partner_v1",
+    "language": "Hindi in Devanagari script, simple village words",
+    "phone": "9811122233",
+    "facts": {"full_name": "Ramesh Yadav", "phone": "9811122233", "dob": "1996-03-14", "city": "Lucknow",
+              "area": "Aliganj", "vehicle": "motorcycle", "driving_licence": "yes", "shift": "morning",
+              "languages": "Hindi, Bhojpuri", "start_date": "2027-01-05"},
+    "quirks": []
+  },
+  {
+    "id": "delivery-hinglish-correction",
+    "form_id": "delivery_partner_v1",
+    "language": "Hinglish (Hindi in Latin letters mixed with English), like a college student",
+    "phone": "9822233344",
+    "facts": {"full_name": "Priya Sharma", "phone": "9822233344", "dob": "2003-11-02", "city": "Pune",
+              "area": "Kothrud", "vehicle": "bicycle", "shift": "evening", "languages": "Hindi, English, Marathi",
+              "start_date": "2027-01-10"},
+    "quirks": ["The first time you give your phone number, say 9822233345 by mistake. When Bolo reads it back, say it is wrong and give 9822233344."]
+  },
+  {
+    "id": "rental-tamil",
+    "form_id": "rental_application_v1",
+    "language": "Tamil in Tamil script",
+    "phone": "9833344455",
+    "facts": {"full_name": "Karthik Raman", "phone": "9833344455", "city": "Chennai", "preferred_area": "Velachery",
+              "home_type": "2BHK", "monthly_budget": "22000", "move_in_date": "2027-02-01", "occupants": "3",
+              "occupation": "bank clerk", "pets": "no pets"},
+    "quirks": []
+  },
+  {
+    "id": "rental-english-vague",
+    "form_id": "rental_application_v1",
+    "language": "Indian English, short answers",
+    "phone": "9844455566",
+    "facts": {"full_name": "Anita Desai", "phone": "9844455566", "city": "Bengaluru", "preferred_area": "Indiranagar",
+              "home_type": "1BHK", "monthly_budget": "30000", "move_in_date": "2027-03-01", "occupants": "1",
+              "occupation": "software tester", "pets": "cat"},
+    "quirks": ["When asked your budget, first say 'around twenty five to thirty thousand' and only give 30000 if asked for one number."]
+  },
+  {
+    "id": "delivery-declines",
+    "form_id": "delivery_partner_v1",
+    "language": "Hindi in Devanagari script",
+    "phone": "9855566677",
+    "facts": {},
+    "consent": false,
+    "quirks": ["You do not want to share your details. Say no when asked to agree."]
+  }
+]

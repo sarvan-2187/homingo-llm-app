@@ -345,6 +345,9 @@ function TopBar({
         <Link href="/backstage" className={navLink}>
           Backstage
         </Link>
+        <Link href="/metrics" className={navLink}>
+          Metrics
+        </Link>
         <Link href="/docs" className={navLink}>
           Docs
         </Link>

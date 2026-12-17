@@ -69,11 +69,15 @@ class Agent:
         self._same_next = 0           # turns in a row stuck on the same question
         self.history: list[dict[str, Any]] = []
         self.provider: str | None = None
+        self.rounds = 0     # AI requests made (each tool round is one), for metrics
+        self.failovers = 0  # times a provider failed and the next took over
         g = (greeting_language or "hi").lower()
         self.greeting_lang = {"hindi": "hi", "tamil": "ta", "telugu": "te", "kannada": "kn", "english": "en",
                               "malayalam": "ml"}.get(g, g if len(g) == 2 else "hi")
 
     def _on_switch(self, provider: str, model: str, failed: str | None) -> None:
+        if failed:
+            self.failovers += 1
         if provider != self.provider or failed:
             self.provider = provider
             self.session.llm = {"provider": provider, "model": model, "failed": failed}
@@ -186,6 +190,7 @@ class Agent:
             round_text: list[str] = []
             system, context = self._context()
             system += note
+            self.rounds += 1
             try:
                 async for ev in self.router.stream(system, self.tools, context, on_switch=self._on_switch):
                     if isinstance(ev, TextDelta):

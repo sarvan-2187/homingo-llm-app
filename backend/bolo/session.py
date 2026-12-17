@@ -74,6 +74,7 @@ class CallSession:
         self.ended_at: float | None = None
         self.fields: dict[str, FieldState] = {f.id: FieldState() for f in form.fields}
         self.transcript: list[TranscriptLine] = []
+        self.corrections: dict[str, int] = {}     # field_id -> times the answer was changed (metrics)
         self.consent_outcome: str | None = None   # why a call was declined (refused, hung_up, no_form)
         self.consent_at: float | None = None      # when the caller agreed to share answers (spoken consent)
         self.after_consent_note: str | None = None  # e.g. "welcome back": said only after consent
@@ -178,7 +179,10 @@ class CallSession:
         if not self.is_visible(field_id):
             raise ValidationError(f"{field_id} does not apply to this caller (it depends on {f.show_if.field}).")
         state = self.fields[field_id]
-        state.value = normalise(f, value)
+        new = normalise(f, value)
+        if state.value is not None and new != state.value:  # the caller corrected an earlier answer
+            self.corrections[field_id] = self.corrections.get(field_id, 0) + 1
+        state.value = new
         state.raw = str(value)
         state.confidence = max(0.0, min(1.0, float(confidence)))
         state.confirmed = False
@@ -374,6 +378,7 @@ class CallSession:
             "typed": self.typed,
             "consent_at": self.consent_at,
             "consent_outcome": self.consent_outcome,
+            "corrections": self.corrections,
             "awaiting_consent": False,
             "org_status": self.org_status,
             "org_status_reason": self.org_status_reason,

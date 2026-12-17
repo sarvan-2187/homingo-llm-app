@@ -14,6 +14,7 @@ Engines are picked from env (see .env.example):
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import json
 import os
@@ -39,6 +40,7 @@ from pipecat.transcriptions.language import Language
 from pipecat.transports.base_transport import TransportParams
 
 from brain import BackendBrain
+from timing import TimingTap, TurnClock
 
 load_dotenv(override=True)
 
@@ -329,6 +331,15 @@ def dialed_from_sip(data: dict) -> str | None:
     return value if value.isdigit() and len(value) <= 6 else None
 
 
+async def send_timing(call_id: str, timing: dict) -> None:
+    """One turn's timing to the backend's metrics (best effort)."""
+    try:
+        async with httpx.AsyncClient(timeout=5, headers=SERVICE_HEADERS) as http:
+            await http.post(f"{API_URL}/api/calls/{call_id}/timing", json=timing)
+    except httpx.HTTPError as exc:
+        logger.debug(f"timing not sent: {exc}")
+
+
 async def run_bot(transport, channel: str, caller: str | None = None) -> None:
     stt, tts = make_stt(), make_tts()
     if hasattr(tts, "preload"):
@@ -353,12 +364,21 @@ async def run_bot(transport, channel: str, caller: str | None = None) -> None:
                          pace_settings_for=pace_settings_for,
                          stt_settings_for=make_stt_switcher(stt))
 
+    def report_timing(t: dict) -> None:
+        if call["id"] and os.getenv("BOLO_METRICS", "1") != "0":
+            asyncio.get_running_loop().create_task(send_timing(call["id"], t))
+
+    clock = TurnClock(report_timing)
     pipeline = Pipeline([
         transport.input(),
         stt,
+        TimingTap(clock),  # end of speech, transcript
         aggregators.user(),
+        TimingTap(clock),  # turn handed to the backend
         brain,
+        TimingTap(clock),  # first words of the reply
         tts,
+        TimingTap(clock),  # first audio of the reply
         transport.output(),
         aggregators.assistant(),
     ])

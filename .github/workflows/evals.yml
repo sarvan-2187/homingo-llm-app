@@ -1,0 +1,54 @@
+name: Call evaluation
+
+# Scripted callers talk to the real agent (evals/calls). Needs the AI keys as repository secrets;
+# without them the job says so and stops. Run by hand, or nightly on the full set.
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Persona id (empty = all)"
+        required: false
+      audio:
+        description: "Send caller lines through TTS and Whisper STT"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "17 21 * * *"  # 02:47 IST
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      OLOSTEP_API_KEY: ${{ secrets.OLOSTEP_API_KEY }}
+      CRUSTDATA_API_KEY: ${{ secrets.CRUSTDATA_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Keys present?
+        id: keys
+        run: |
+          if [ -z "$GEMINI_API_KEY$GROQ_API_KEY$OPENROUTER_API_KEY$ANTHROPIC_API_KEY" ]; then
+            echo "No AI keys in the repository secrets: nothing to evaluate."; exit 0
+          fi
+          echo "ok=1" >> "$GITHUB_OUTPUT"
+      - uses: astral-sh/setup-uv@v6
+        if: steps.keys.outputs.ok
+      - if: steps.keys.outputs.ok
+        run: uv sync --frozen
+      - name: Evaluate
+        if: steps.keys.outputs.ok
+        run: >
+          uv run python ../evals/calls/run.py
+          ${{ inputs.only && format('--only {0}', inputs.only) || '' }}
+          ${{ inputs.audio && '--audio' || '' }}
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.keys.outputs.ok
+        with:
+          name: call-evaluation
+          path: evals/calls/reports/

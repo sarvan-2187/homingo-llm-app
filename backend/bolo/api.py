@@ -47,6 +47,7 @@ class State:
     calls: dict[str, LiveCall]
     accounts: "Accounts"  # noqa: F821 - set in lifespan
     access_log: "AccessLog"  # noqa: F821 - who opened which application (set in lifespan)
+    metrics: "Metrics"  # noqa: F821 - call and turn measurements (set in lifespan)
     backup: "Backup"  # noqa: F821 - backup and restore of the data folder (set in lifespan)
     router: Router | None = None            # conversation (strongest models first)
     translate_router: Router | None = None  # dashboard translation (can be cheaper/faster providers)
@@ -112,6 +113,9 @@ async def lifespan(app: FastAPI):
     from . import privacy
 
     state.access_log = privacy.AccessLog(state.store.db)
+    from .metrics import Metrics
+
+    state.metrics = Metrics(state.store.db)
     watcher = asyncio.create_task(_watch_loop())
     retention = asyncio.create_task(_retention_loop(forget_in_memory))
     backups = asyncio.create_task(_backup_loop())
@@ -325,16 +329,22 @@ def _after_turn(c: LiveCall, first_new_line: int) -> None:
 _DONE = object()
 
 
-async def _run_turn(c: LiveCall, gen: AsyncIterator[str], out: asyncio.Queue) -> None:
+async def _run_turn(c: LiveCall, gen: AsyncIterator[str], out: asyncio.Queue, kind: str = "turn") -> None:
     """Run one agent turn to completion, even if the HTTP client goes away.
 
     When a caller interrupts, the voice pipeline drops the stream. The turn must
     still finish so tool calls get their results and the Claude history stays valid.
     """
+    import time as _time
+
     async with c.lock:
         start = len(c.session.transcript)
+        t0, first = _time.monotonic(), None
+        rounds0, fails0 = getattr(c.agent, "rounds", 0), getattr(c.agent, "failovers", 0)
         try:
             async for chunk in gen:
+                if first is None and chunk.strip():
+                    first = _time.monotonic()
                 out.put_nowait(chunk)
             if getattr(c.session, "pending_form", None):  # menu line: the caller just picked a form
                 _swap_to_form(c)
@@ -348,11 +358,24 @@ async def _run_turn(c: LiveCall, gen: AsyncIterator[str], out: asyncio.Queue) ->
         finally:
             out.put_nowait(_DONE)
             _after_turn(c, start)
+            _record_turn(c, kind, t0, first, _time.monotonic(), rounds0, fails0)
 
 
-async def _stream(c: LiveCall, gen: AsyncIterator[str]) -> AsyncIterator[bytes]:
+def _record_turn(c: LiveCall, kind: str, t0: float, first: float | None, end: float,
+                 rounds0: int, fails0: int) -> None:
+    """Backend timing for one turn (never breaks a call)."""
+    try:
+        state.metrics.record_turn(
+            c.session, "backend", kind, first_text_ms=round((first - t0) * 1000, 1) if first else None,
+            total_ms=round((end - t0) * 1000, 1), provider=(c.session.llm or {}).get("provider"),
+            rounds=getattr(c.agent, "rounds", 0) - rounds0, failovers=getattr(c.agent, "failovers", 0) - fails0)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("turn metrics not recorded: %s", exc)
+
+
+async def _stream(c: LiveCall, gen: AsyncIterator[str], kind: str = "turn") -> AsyncIterator[bytes]:
     out: asyncio.Queue = asyncio.Queue()
-    task = asyncio.create_task(_run_turn(c, gen, out))
+    task = asyncio.create_task(_run_turn(c, gen, out, kind))
     c.tasks.add(task)
     task.add_done_callback(c.tasks.discard)
     while (chunk := await out.get()) is not _DONE:
@@ -1407,7 +1430,7 @@ def _check_call_org(call_id: str, p: Principal) -> None:
 async def greet(call_id: str, p: Principal = Depends(auth.service_or_staff)) -> StreamingResponse:
     _call_access(call_id, p)
     c = live(call_id)
-    return StreamingResponse(_stream(c, c.agent.greet()), media_type="text/plain; charset=utf-8")
+    return StreamingResponse(_stream(c, c.agent.greet(), "greet"), media_type="text/plain; charset=utf-8")
 
 
 @app.post("/api/calls/{call_id}/turn")
@@ -1448,6 +1471,30 @@ def typed(call_id: str, body: Typed, p: Principal = Depends(auth.machine)) -> di
         state.store.save(c.session)
     bus.publish(call_id, {"type": "typed", "call_id": call_id, **body.model_dump()})
     return {"ok": True}
+
+
+class VoiceTiming(BaseModel):
+    """The voice bot's timing of one turn, in milliseconds from the end of the caller's speech."""
+    stt_ms: float | None = None          # to the final transcript
+    first_text_ms: float | None = None   # to the backend's first words
+    first_audio_ms: float | None = None  # to the first audio of the reply
+    kind: Literal["turn", "greet"] = "turn"
+
+
+@app.post("/api/calls/{call_id}/timing")
+def call_timing(call_id: str, body: VoiceTiming, p: Principal = Depends(auth.machine)) -> dict:
+    c = live(call_id)
+    clean = {k: (v if v is not None and 0 <= v < 120_000 else None)
+             for k, v in body.model_dump(exclude={"kind"}).items()}
+    state.metrics.record_turn(c.session, "voice", body.kind, total_ms=clean["first_audio_ms"], **clean)
+    return {"ok": True}
+
+
+@app.get("/api/metrics")
+def metrics(days: int = 30, org_id: str | None = None, p: Principal = Depends(auth.staff)) -> dict:
+    """Measured call outcomes and latency for the organisation (the super-admin: all, or one org_id)."""
+    scope = auth.scope(p) if p.kind != "superadmin" else org_id
+    return state.metrics.summary(scope, days=min(max(days, 1), 365))
 
 
 class OfficerAction(BaseModel):
