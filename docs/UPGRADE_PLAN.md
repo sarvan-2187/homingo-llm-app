@@ -1,6 +1,18 @@
 # Bolo upgrade plan (after Homingo Hack Days judging)
 
-Status: **draft, waiting for approval**. Nothing in this plan has been built yet.
+Status (2026-12-17): **approved in part.** Phases 1, 3 and 4 are built. Phase 2 (voice in the
+browser) was dropped: the demo uses Linphone calls through Asterisk on a laptop, recorded uncut.
+
+| Item | State |
+|---|---|
+| No public super-admin; tokens on call endpoints; nothing stored before consent; live-call cap | Done, tested (`backend/tests/test_security.py`) |
+| Turn timing (voice bot and backend), outcomes, corrections, `/metrics` page | Done, tested |
+| Call evaluation harness and nightly workflow | Done; **not yet run** (needs AI keys) |
+| Phone vs typed study | Protocol written (`evals/STUDY.md`); needs real people |
+| Real / local / simulated table, `docs/SECURITY.md`, runbook for an honest recording | Done |
+| New demo video of real Linphone calls | To record |
+| Nightly reset of demo organisation data | Not done (listed in SECURITY.md as a gap) |
+| Public phone number, browser voice | Not planned for now |
 
 ## What the judges said
 

@@ -54,9 +54,43 @@ set each application's status, and the applicant gets an SMS in their language.
 | Olostep | "बीज कब मिलेगा?" answered from the website | The prize question answered from the website |
 | Crustdata | The seed company's official name, confirmed by the caller | The college's official name, confirmed by the caller |
 
-To try them: sign in at `/login` as `admin@hariyali.demo` or `admin@demoorg.demo` (password `bolo-demo`),
-press **Learn** with the website, paste the Tally link under **Add forms from links**, open the form,
-then call 9595. In the video the calls are a simulation of this flow, with recorded voices.
+To try them: sign in at `/login` with one of the demo organisation accounts listed there, press
+**Learn** with the website, paste the Tally link under **Add forms from links**, open the form, then
+call 9595 from Linphone (option C below).
+
+### What is real, and what the video shows
+
+The first video said "everything is real" while its calls were simulated. That was wrong. This is the
+accurate list:
+
+| Part | Status |
+|---|---|
+| Phone calls through Asterisk from Linphone, the voice bot, Whisper STT, Indian TTS voices | Real, on a laptop (options B and C). Not on the hosted site |
+| The agent: consent, one question at a time, read-back, corrections, resume after a drop, AI provider failover | Real, in every call; covered by tests |
+| Typing answers into a real Tally or Google form in Chrome | Real, on a laptop (option E) |
+| Olostep website answers, Crustdata official names | Real API calls when the keys are set |
+| SMS receipts | Real through your own SIM (Traccar); otherwise shown on screen |
+| Calls in the first demo video | **Simulated**, with recorded voices. The next video shows uncut Linphone calls |
+| A phone number anyone can dial | **Not yet.** Callers need Linphone on the same network as the laptop |
+| Hosted site | Website, sign-in, dashboards, forms and tracking. No voice |
+| Speed, success rate, time or money saved | See [Measured numbers](#measured-numbers): nothing is claimed beyond what is recorded there |
+
+## Measured numbers
+
+Every call records how long the caller waits on each turn, which AI provider answered, whether it
+failed over, how the call ended and which answers were corrected. Staff see these on `/metrics`, each
+with the number of calls or turns behind it.
+
+Two more sources, both run by hand:
+
+- **Call evaluation** (`evals/calls/run.py`): AI-played callers in Hindi, Hinglish, Tamil and English,
+  including a correction, a vague answer and a refusal, against the real agent. The report gives the
+  fields filled correctly, outcomes and latency. The callers are simulated, and audio mode uses clean
+  TTS audio, so it is not a measure of real phone calls.
+- **Phone vs typed study** ([evals/STUDY.md](evals/STUDY.md)): real people, the same form both ways.
+
+No numbers are published yet: none of these has been run on enough calls. When they are, they go here
+with the date, the number of calls and a link to the report in `evals/calls/reports/`.
 
 <p align="center">
   <img src="docs/images/landing.jpg" alt="Bolo landing page" width="49%">
@@ -162,15 +196,17 @@ Pick the row that matches what you want to see. Each one builds on the row above
 
 ### A. Try it online
 
-Open [bolo-agent.vercel.app](https://bolo-agent.vercel.app). Sign in at `/login` as `admin@hariyali.demo` or
-`admin@demoorg.demo` (password `bolo-demo`). Calls don't run on the hosted site: they need option B or C.
+Open [bolo-agent.vercel.app](https://bolo-agent.vercel.app). The sign-in page at `/login` lists the demo
+organisation accounts; each one sees only its own demo organisation, and there is no public super-admin.
+Calls don't run on the hosted site: they need option B or C.
 
 ### B. Run it locally, call in the browser (about 10 minutes)
 
 ```bash
 # 1. Backend
 cd backend
-cp .env.example .env          # add at least GEMINI_API_KEY (free) or GROQ_API_KEY
+cp .env.example .env          # add at least GEMINI_API_KEY (free) or GROQ_API_KEY, and
+                              # BOLO_SUPERADMIN_EMAIL + BOLO_SUPERADMIN_PASSWORD to change the phone line
 uv run uvicorn bolo.api:app --host 0.0.0.0 --port 8000
 
 # 2. Website and dashboard (new terminal)
@@ -238,6 +274,7 @@ See [Deploy](#deploy-free-render--vercel-no-card) below.
 
 `cd backend && uv run pytest` · `cd voice && uv run pytest` · `cd filler && uv run pytest` ·
 `cd frontend && npx tsc --noEmit && npm run lint`. All run offline with fake AI providers.
+Security and privacy rules: [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Deploy (free: Render + Vercel, no card)
 
@@ -251,6 +288,9 @@ a server that can carry call audio (UDP); run calls from a laptop.
      The service refuses to start if a required key is missing and names the missing ones in its log.
    - `BOLO_PUBLIC_URL`: the service's address, e.g. `https://bolo-backend.onrender.com`
    - `BOLO_CORS`: your Vercel address from step 2 (add it after step 2, then redeploy)
+   - `BOLO_SUPERADMIN_EMAIL` and `BOLO_SUPERADMIN_PASSWORD` if you want a super-admin (leave empty for none).
+     `BOLO_SERVICE_TOKEN` is generated; give the same value to any voice bot or filler that talks to this
+     backend.
 2. **Website on Vercel.** Vercel → Add New → Project → this repository, **Root Directory `frontend`**.
    Environment variables:
    - `NEXT_PUBLIC_BOLO_API_URL` = the Render address
