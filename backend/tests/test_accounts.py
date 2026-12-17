@@ -27,8 +27,27 @@ def test_staff_demo_login(env):
     a, _, _ = env
     tok = a.login_staff("admin@swiftdrop.demo", "bolo-demo")
     assert tok and a.principal(tok) == Principal("staff", "swiftdrop", "admin@swiftdrop.demo", None)
-    sup = a.login_staff("super@bolo.demo", accounts.DEMO_PASSWORD)
-    assert a.principal(sup).kind == "superadmin"
+    assert a.login_staff("super@bolo.demo", accounts.DEMO_PASSWORD) is None  # no public super-admin
+
+
+def test_superadmin_only_from_settings(env):
+    a, _, _ = env
+    a.add_user("super@bolo.demo", "bolo-demo", "bolo", "superadmin", demo=True)  # an old database
+    a.seed_demo()
+    assert a.login_staff("super@bolo.demo", "bolo-demo") is None
+    assert a.ensure_superadmin("Root@Org.example", "a-long-secret-1") is True
+    tok = a.login_staff("root@org.example", "a-long-secret-1")
+    assert a.principal(tok).kind == "superadmin"
+    a.ensure_superadmin("root@org.example", "another-secret-2")  # password changed in the settings
+    assert a.login_staff("root@org.example", "a-long-secret-1") is None
+    assert a.principal(tok) is None  # a new password signs the old sessions out
+    tok = a.login_staff("root@org.example", "another-secret-2")
+    a.ensure_superadmin("root@org.example", "another-secret-2")  # same settings on the next boot
+    assert a.principal(tok) is not None
+    a.ensure_superadmin(None, None)  # setting removed: no super-admin, no sessions
+    assert a.principal(tok) is None and a.login_staff("root@org.example", "another-secret-2") is None
+    with pytest.raises(ValueError):
+        a.ensure_superadmin("root@org.example", "short")
 
 
 def test_wrong_password_and_unknown_email_fail(env):

@@ -43,6 +43,8 @@ from brain import BackendBrain
 load_dotenv(override=True)
 
 API_URL = os.getenv("BOLO_API_URL", "http://localhost:8000")
+_SERVICE_TOKEN = (os.getenv("BOLO_SERVICE_TOKEN") or "").strip()
+SERVICE_HEADERS = {"Authorization": f"Bearer {_SERVICE_TOKEN}"} if _SERVICE_TOKEN else {}
 FORM_ID = os.getenv("BOLO_FORM_ID") or None  # None = whichever form is active on the dashboard
 DEFAULT_LANG = os.getenv("BOLO_DEFAULT_LANG", "hi")          # language of the greeting
 GREETING_LANGUAGE = os.getenv("BOLO_GREETING_LANGUAGE") or None  # None = language set on the dashboard
@@ -218,7 +220,7 @@ def make_stt_switcher(stt):
 
 # ---------------- backend ----------------
 async def start_backend_call(caller: str | None, channel: str, dialed: str | None = None) -> str:
-    async with httpx.AsyncClient(timeout=10) as http:
+    async with httpx.AsyncClient(timeout=10, headers=SERVICE_HEADERS) as http:
         r = await http.post(f"{API_URL}/api/calls", json={
             **({"form_id": FORM_ID} if FORM_ID else {}), "caller": caller, "channel": channel,
             **({"dialed": dialed} if dialed else {}),
@@ -236,7 +238,7 @@ def hints_enabled() -> bool:
 async def fetch_hints(call_id: str) -> str | None:
     """Form vocabulary for Whisper (brand name, question labels, answer options)."""
     try:
-        async with httpx.AsyncClient(timeout=5) as http:
+        async with httpx.AsyncClient(timeout=5, headers=SERVICE_HEADERS) as http:
             form_id = (await http.get(f"{API_URL}/api/calls/{call_id}/brief")).json()["form_id"]
             if form_id.startswith("__"):
                 return None
@@ -247,7 +249,7 @@ async def fetch_hints(call_id: str) -> str | None:
 
 async def end_backend_call(call_id: str) -> None:
     try:
-        async with httpx.AsyncClient(timeout=5) as http:
+        async with httpx.AsyncClient(timeout=5, headers=SERVICE_HEADERS) as http:
             await http.post(f"{API_URL}/api/calls/{call_id}/end")
     except httpx.HTTPError as exc:
         logger.warning(f"could not end call {call_id}: {exc}")

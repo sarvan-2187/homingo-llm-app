@@ -66,7 +66,7 @@ const API: [string, string][] = [
   ["POST /api/forms/{id}/learn · GET …/knowledge", "Read the organisation's website for caller questions"],
   ["PUT /api/forms/{id}/watch · POST …/watch/check", "Openings watch"],
   ["GET · PUT /api/active-form · /api/active-language", "What the phone line asks, and in which language"],
-  ["POST /api/calls · /greet · /turn · /end", "Run a call (the voice bot and the typed test call use these)"],
+  ["POST /api/calls · /greet · /turn · /end", "Run a call: the voice bot (BOLO_SERVICE_TOKEN) or staff on their own forms"],
   ["POST /api/calls/{id}/officer", "Staff: re-check an answer or pass a message"],
   ["POST /api/calls/{id}/typed", "The filler reports what it typed into the real form"],
   ["GET /api/calls/{id}/pdf", "Filled form as PDF"],
@@ -158,7 +158,7 @@ cd filler && uv sync && uv run python -m filler`}</Code>
           <Section id="demo-accounts" title="Demo accounts">
             <p>Shown on the sign-in page with a &quot;Use demo account&quot; button. They work only for these demo accounts.</p>
             <ul className="mt-3 list-disc space-y-1 pl-5">
-              <li>Staff: <C>admin@swiftdrop.demo</C>, <C>admin@nesteasy.demo</C>, <C>admin@skillup.demo</C>; super-admin <C>super@bolo.demo</C>. Password <C>bolo-demo</C>.</li>
+              <li>Staff: <C>admin@swiftdrop.demo</C>, <C>admin@nesteasy.demo</C>, <C>admin@skillup.demo</C>. Password <C>bolo-demo</C>. There is no demo super-admin: it is set with <C>BOLO_SUPERADMIN_EMAIL</C> and <C>BOLO_SUPERADMIN_PASSWORD</C>.</li>
               <li>Applicants: <C>9000000001</C> and <C>9000000002</C>, code <C>123456</C>. No real SMS is ever sent to them; each has sample applications.</li>
               <li>Real numbers get a real code by SMS, so an SMS channel must be set up (see SMS and WhatsApp).</li>
             </ul>

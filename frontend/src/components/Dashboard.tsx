@@ -650,7 +650,11 @@ function Transcript({ call }: { call: Call }) {
     <section className="flex min-h-0 flex-col">
       <h3 className="px-6 pt-4 text-sm font-semibold uppercase tracking-wide text-stone-500">Conversation</h3>
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-4">
-        {call.transcript.length === 0 && <p className="text-stone-400">Listening…</p>}
+        {call.transcript.length === 0 && (
+          <p className="text-stone-400">
+            {call.awaiting_consent ? "Waiting for the caller to agree. Nothing is shown or saved before that." : "Listening…"}
+          </p>
+        )}
         {call.transcript.map((l, i) =>
           l.role === "officer" ? (
             <div key={i} className="flex justify-center">

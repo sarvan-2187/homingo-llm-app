@@ -88,14 +88,17 @@ class Runner:
 
 
 async def sign_in(api) -> str | None:
-    """Staff token for the live event stream. Defaults to the demo super-admin (demo-only credentials);
-    set BOLO_FILLER_EMAIL / BOLO_FILLER_PASSWORD for a real deployment. None when sign-in is off or fails."""
+    """Token for the live event stream: BOLO_SERVICE_TOKEN when set, else a staff login from
+    BOLO_FILLER_EMAIL / BOLO_FILLER_PASSWORD. None on a laptop: the backend trusts this machine."""
     import os
 
+    if (tok := (os.getenv("BOLO_SERVICE_TOKEN") or "").strip()):
+        return tok
+    email, password = os.getenv("BOLO_FILLER_EMAIL"), os.getenv("BOLO_FILLER_PASSWORD")
+    if not (email and password):
+        return None
     try:
-        r = await api.post("/api/auth/staff/login", json={
-            "email": os.getenv("BOLO_FILLER_EMAIL", "super@bolo.demo"),
-            "password": os.getenv("BOLO_FILLER_PASSWORD", "bolo-demo")})
+        r = await api.post("/api/auth/staff/login", json={"email": email, "password": password})
         return r.json().get("token") if r.status_code == 200 else None
     except Exception:  # noqa: BLE001 - backend down: the connect loop retries
         return None

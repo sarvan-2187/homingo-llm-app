@@ -14,6 +14,9 @@ from .schema import FormSchema, ValidationError, normalise
 Status = Literal["active", "submitted", "handoff", "ended", "resumed"]
 
 
+_PRIVATE_EVENTS = {"transcript", "translation", "heard_language"}
+
+
 @dataclass
 class FieldState:
     value: str | None = None
@@ -71,6 +74,7 @@ class CallSession:
         self.ended_at: float | None = None
         self.fields: dict[str, FieldState] = {f.id: FieldState() for f in form.fields}
         self.transcript: list[TranscriptLine] = []
+        self.consent_outcome: str | None = None   # why a call was declined (refused, hung_up, no_form)
         self.consent_at: float | None = None      # when the caller agreed to share answers (spoken consent)
         self.after_consent_note: str | None = None  # e.g. "welcome back": said only after consent
         self.after_consent = None  # e.g. resume an unfinished application: done only after consent
@@ -83,6 +87,8 @@ class CallSession:
 
     # ---------- events ----------
     def emit(self, kind: str, **data: Any) -> None:
+        if kind in _PRIVATE_EVENTS and self.awaiting_consent():
+            return  # staff see what the caller says only after the caller agrees
         self._bus.publish(self.id, {"type": kind, "call_id": self.id, **data})
 
     _emit = emit
@@ -240,6 +246,15 @@ class CallSession:
         self._emit("submitted", reference=self.reference, values=self.values())
         return self.reference
 
+    def awaiting_consent(self) -> bool:
+        """True while the caller has not yet agreed: nothing about them is stored or shown to staff.
+        Form-builder calls (staff describing a new form) never ask for consent."""
+        from .schema import BUILDER_FORM
+        from .tools import consent_required
+
+        return (consent_required() and self.consent_at is None and self.status == "active"
+                and self.form.form_id != BUILDER_FORM)
+
     def give_consent(self) -> None:
         self.consent_at = time.time()
         if self.after_consent:
@@ -248,10 +263,11 @@ class CallSession:
         if self.after_consent_note:
             self.add_note(self.after_consent_note)
             self.after_consent_note = None
-        self._emit("consent", agreed=True)
+        self._emit("consent", agreed=True, caller=self.caller)
 
-    def decline(self) -> None:
-        """The caller did not agree: keep only a "declined" stub (no answers, no transcript)."""
+    def decline(self, reason: str = "refused") -> None:
+        """The caller did not agree: keep only a "declined" stub (no answers, no transcript).
+        reason: refused (said no), hung_up (ended before answering), no_form (menu only)."""
         for st in self.fields.values():
             st.value, st.raw, st.confirmed, st.confidence = None, None, False, 0.0
         self.transcript = []
@@ -261,6 +277,7 @@ class CallSession:
         self.doc_check, self.doc_link, self.web_checks = None, None, None
         self.org_status, self.org_status_reason, self.status_history = None, None, []
         self.status = "declined"
+        self.consent_outcome = reason
         self.ended_at = time.time()
         self._emit("consent", agreed=False)
 
@@ -327,6 +344,12 @@ class CallSession:
         return "\n".join(lines)
 
     def snapshot(self) -> dict[str, Any]:
+        snap = self._snapshot()
+        if self.awaiting_consent():  # no number or words of the caller before they agree
+            snap.update(caller=None, transcript=[], awaiting_consent=True)
+        return snap
+
+    def _snapshot(self) -> dict[str, Any]:
         return {
             "id": self.id,
             "form_id": self.form.form_id,
@@ -350,6 +373,8 @@ class CallSession:
             "web_checks": self.web_checks,
             "typed": self.typed,
             "consent_at": self.consent_at,
+            "consent_outcome": self.consent_outcome,
+            "awaiting_consent": False,
             "org_status": self.org_status,
             "org_status_reason": self.org_status_reason,
             "status_history": self.status_history,

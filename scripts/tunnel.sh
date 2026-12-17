@@ -14,6 +14,8 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 [ -n "${URL:-}" ] || { echo "tunnel did not start; see $LOG"; exit 1; }
-curl -s -X PUT "$API/api/public-url" -H 'content-type: application/json' -d "{\"url\":\"$URL\"}"
+AUTH=()
+[ -n "${BOLO_SERVICE_TOKEN:-}" ] && AUTH=(-H "Authorization: Bearer $BOLO_SERVICE_TOKEN")
+curl -s -X PUT "$API/api/public-url" "${AUTH[@]}" -H 'content-type: application/json' -d "{\"url\":\"$URL\"}"
 echo; echo "Upload links now use $URL (Ctrl+C to stop the tunnel)"
 wait $PID
