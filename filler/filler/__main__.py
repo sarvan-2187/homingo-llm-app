@@ -20,7 +20,9 @@ async def main() -> None:
         browser = await p.chromium.launch(channel="chrome", headless=False,
                                           args=["--start-maximized"])
         ctx = await browser.new_context(no_viewport=True)
-        async with httpx.AsyncClient(base_url=API, timeout=20) as api:
+        tok = (os.getenv("BOLO_SERVICE_TOKEN") or "").strip()
+        headers = {"Authorization": f"Bearer {tok}"} if tok else {}
+        async with httpx.AsyncClient(base_url=API, timeout=20, headers=headers) as api:
             runner = Runner(api, ctx.new_page)
             while True:
                 try:

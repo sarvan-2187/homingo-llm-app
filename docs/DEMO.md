@@ -10,6 +10,10 @@ backstage; the presenter calls from a phone.
       if you want receipts to arrive (see [Configuration](CONFIGURATION.md)).
 - [ ] Send "hi" from the demo phone to your WhatsApp test number (opens the 24-hour window for the PDF).
 - [ ] Pick a college or company name that Crustdata returns as "found" (check on backstage).
+- [ ] `backend/.env`: `BOLO_SUPERADMIN_EMAIL` and `BOLO_SUPERADMIN_PASSWORD` (12+ characters). Only the
+      super-admin can pick the phone line's form and language. Sign in with it on Laptop 1.
+- [ ] If the voice bot or filler runs on another machine than the backend, set the same
+      `BOLO_SERVICE_TOKEN` in all three `.env` files.
 - [ ] Do one full rehearsal call with your own voice.
 
 ## Setup (Laptop 1)
@@ -53,6 +57,16 @@ Backup: the browser call at `http://localhost:7860/client/` on Laptop 1.
    Correct one answer mid-way to show the retype. Say a college name to show the Crustdata check.
 4. **Finish (30 s).** Bolo reads the reference, the form is submitted, the SMS and WhatsApp PDF arrive.
 5. **Under the hood (1 min).** Backstage: self-hosted voice, AI router failover, Olostep, Crustdata.
+
+## Recording the demo video
+
+The first video showed simulated calls and said everything was real. The next one must not.
+
+- Record **real Linphone calls only**, uncut, with the phone's screen or audio and Laptop 1 in the same shot.
+- Keep a clock on screen (the menu bar is enough) so cuts would show.
+- Show `/metrics` at the end with the call you just made counted in it.
+- If any part is staged or replayed, put "simulated" on screen while it plays.
+- Say what does not work yet: no public phone number, no voice on the hosted site.
 
 ## If something goes wrong
 

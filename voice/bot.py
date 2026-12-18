@@ -14,6 +14,7 @@ Engines are picked from env (see .env.example):
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import json
 import os
@@ -39,10 +40,13 @@ from pipecat.transcriptions.language import Language
 from pipecat.transports.base_transport import TransportParams
 
 from brain import BackendBrain
+from timing import TimingTap, TurnClock
 
 load_dotenv(override=True)
 
 API_URL = os.getenv("BOLO_API_URL", "http://localhost:8000")
+_SERVICE_TOKEN = (os.getenv("BOLO_SERVICE_TOKEN") or "").strip()
+SERVICE_HEADERS = {"Authorization": f"Bearer {_SERVICE_TOKEN}"} if _SERVICE_TOKEN else {}
 FORM_ID = os.getenv("BOLO_FORM_ID") or None  # None = whichever form is active on the dashboard
 DEFAULT_LANG = os.getenv("BOLO_DEFAULT_LANG", "hi")          # language of the greeting
 GREETING_LANGUAGE = os.getenv("BOLO_GREETING_LANGUAGE") or None  # None = language set on the dashboard
@@ -218,7 +222,7 @@ def make_stt_switcher(stt):
 
 # ---------------- backend ----------------
 async def start_backend_call(caller: str | None, channel: str, dialed: str | None = None) -> str:
-    async with httpx.AsyncClient(timeout=10) as http:
+    async with httpx.AsyncClient(timeout=10, headers=SERVICE_HEADERS) as http:
         r = await http.post(f"{API_URL}/api/calls", json={
             **({"form_id": FORM_ID} if FORM_ID else {}), "caller": caller, "channel": channel,
             **({"dialed": dialed} if dialed else {}),
@@ -236,7 +240,7 @@ def hints_enabled() -> bool:
 async def fetch_hints(call_id: str) -> str | None:
     """Form vocabulary for Whisper (brand name, question labels, answer options)."""
     try:
-        async with httpx.AsyncClient(timeout=5) as http:
+        async with httpx.AsyncClient(timeout=5, headers=SERVICE_HEADERS) as http:
             form_id = (await http.get(f"{API_URL}/api/calls/{call_id}/brief")).json()["form_id"]
             if form_id.startswith("__"):
                 return None
@@ -247,7 +251,7 @@ async def fetch_hints(call_id: str) -> str | None:
 
 async def end_backend_call(call_id: str) -> None:
     try:
-        async with httpx.AsyncClient(timeout=5) as http:
+        async with httpx.AsyncClient(timeout=5, headers=SERVICE_HEADERS) as http:
             await http.post(f"{API_URL}/api/calls/{call_id}/end")
     except httpx.HTTPError as exc:
         logger.warning(f"could not end call {call_id}: {exc}")
@@ -327,6 +331,15 @@ def dialed_from_sip(data: dict) -> str | None:
     return value if value.isdigit() and len(value) <= 6 else None
 
 
+async def send_timing(call_id: str, timing: dict) -> None:
+    """One turn's timing to the backend's metrics (best effort)."""
+    try:
+        async with httpx.AsyncClient(timeout=5, headers=SERVICE_HEADERS) as http:
+            await http.post(f"{API_URL}/api/calls/{call_id}/timing", json=timing)
+    except httpx.HTTPError as exc:
+        logger.debug(f"timing not sent: {exc}")
+
+
 async def run_bot(transport, channel: str, caller: str | None = None) -> None:
     stt, tts = make_stt(), make_tts()
     if hasattr(tts, "preload"):
@@ -351,12 +364,21 @@ async def run_bot(transport, channel: str, caller: str | None = None) -> None:
                          pace_settings_for=pace_settings_for,
                          stt_settings_for=make_stt_switcher(stt))
 
+    def report_timing(t: dict) -> None:
+        if call["id"] and os.getenv("BOLO_METRICS", "1") != "0":
+            asyncio.get_running_loop().create_task(send_timing(call["id"], t))
+
+    clock = TurnClock(report_timing)
     pipeline = Pipeline([
         transport.input(),
         stt,
+        TimingTap(clock),  # end of speech, transcript
         aggregators.user(),
+        TimingTap(clock),  # turn handed to the backend
         brain,
+        TimingTap(clock),  # first words of the reply
         tts,
+        TimingTap(clock),  # first audio of the reply
         transport.output(),
         aggregators.assistant(),
     ])

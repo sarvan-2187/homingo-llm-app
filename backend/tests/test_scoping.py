@@ -6,10 +6,15 @@ from bolo.store import Store
 
 from .fakes import fake_router, text
 
+SWIFT, NEST, SUPER = "admin@swiftdrop.demo", "admin@nesteasy.demo", "root@bolo.test"
+SUPER_PASSWORD = "test-super-password"
+
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("BOLO_AUTH", "1")
+    monkeypatch.setenv("BOLO_SUPERADMIN_EMAIL", SUPER)
+    monkeypatch.setenv("BOLO_SUPERADMIN_PASSWORD", SUPER_PASSWORD)
     monkeypatch.setattr(api, "Store", lambda: Store(tmp_path / "t.db"))
     api.state.router = fake_router([[text("Namaste!")]] * 10)
     api.state.translate_router = fake_router()
@@ -19,11 +24,11 @@ def client(tmp_path, monkeypatch):
 
 
 def login(c, email):
-    r = c.post("/api/auth/staff/login", json={"email": email, "password": "bolo-demo"})
+    pw = SUPER_PASSWORD if email == SUPER else "bolo-demo"
+    r = c.post("/api/auth/staff/login", json={"email": email, "password": pw})
     return {"Authorization": f"Bearer {r.json()['token']}"}
 
 
-SWIFT, NEST, SUPER = "admin@swiftdrop.demo", "admin@nesteasy.demo", "super@bolo.demo"
 
 
 def start(c, form_id):

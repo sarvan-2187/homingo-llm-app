@@ -68,7 +68,8 @@ def test_logout(client):
 
 def test_demo_endpoint_lists_accounts(client):
     d = client.get("/api/auth/demo").json()
-    assert {s["email"] for s in d["staff"]} >= {"admin@swiftdrop.demo", "super@bolo.demo"}
+    assert {s["email"] for s in d["staff"]} >= {"admin@swiftdrop.demo"}
+    assert all(s["role"] != "superadmin" for s in d["staff"])
     assert d["password"] == "bolo-demo" and d["code"] == "123456" and "9000000001" in d["applicants"]
 
 

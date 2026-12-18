@@ -70,5 +70,17 @@ def test_sign_in_token_and_fallback():
         async with httpx.AsyncClient(base_url="http://x", transport=httpx.MockTransport(handler)) as api:
             return await sign_in(api)
 
-    assert asyncio.run(run(ok)) == "T"
-    assert asyncio.run(run(lambda req: httpx.Response(401))) is None
+    import os
+
+    os.environ.pop("BOLO_SERVICE_TOKEN", None)
+    os.environ.pop("BOLO_FILLER_EMAIL", None)
+    assert asyncio.run(run(ok)) is None  # nothing set: a laptop, the backend trusts this machine
+    os.environ.update(BOLO_FILLER_EMAIL="staff@org.example", BOLO_FILLER_PASSWORD="pw")
+    try:
+        assert asyncio.run(run(ok)) == "T"
+        assert asyncio.run(run(lambda req: httpx.Response(401))) is None
+        os.environ["BOLO_SERVICE_TOKEN"] = "S"
+        assert asyncio.run(run(ok)) == "S"  # the service token wins, no login needed
+    finally:
+        for k in ("BOLO_FILLER_EMAIL", "BOLO_FILLER_PASSWORD", "BOLO_SERVICE_TOKEN"):
+            os.environ.pop(k, None)

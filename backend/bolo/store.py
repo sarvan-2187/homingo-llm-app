@@ -85,6 +85,8 @@ class Store:
         return self.live.get(call_id)
 
     def save(self, s: CallSession) -> None:
+        if s.awaiting_consent():
+            return  # kept in memory only until the caller agrees (DPDP: nothing stored before consent)
         snap = s.snapshot()
         self.db.execute(
             "INSERT OR REPLACE INTO calls (id, form_id, status, reference, caller, language, started_at, ended_at,"

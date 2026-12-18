@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from typing import Awaitable, Callable
 
+import os
+
 import httpx
 from loguru import logger
 
@@ -72,7 +74,9 @@ class BackendBrain(FrameProcessor):
         super().__init__(**kwargs)
         self._api = api_url.rstrip("/")
         self._call_id = call_id
-        self._http = http or httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=5.0))
+        tok = (os.getenv("BOLO_SERVICE_TOKEN") or "").strip()  # backend on a server: prove we are the bot
+        self._http = http or httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=5.0),
+                                               headers={"Authorization": f"Bearer {tok}"} if tok else None)
         self._task = None
         self._greeted = False
         self._language: str | None = None

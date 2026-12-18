@@ -17,7 +17,9 @@ DEMO_ORGS = {"swiftdrop": "SwiftDrop", "nesteasy": "NestEasy", "skillup": "Skill
              "hariyali": "Hariyali Kisan Sahayata Samiti", "demoorg": "Bolo Demo Org"}
 DEMO_STAFF = {"admin@swiftdrop.demo": ("swiftdrop", "staff"), "admin@nesteasy.demo": ("nesteasy", "staff"),
               "admin@skillup.demo": ("skillup", "staff"), "admin@hariyali.demo": ("hariyali", "staff"),
-              "admin@demoorg.demo": ("demoorg", "staff"), "super@bolo.demo": ("bolo", "superadmin")}
+              "admin@demoorg.demo": ("demoorg", "staff")}
+# No demo super-admin: it would hand every organisation's data to anyone who reads the sign-in page.
+# The super-admin comes only from BOLO_SUPERADMIN_EMAIL and BOLO_SUPERADMIN_PASSWORD (see ensure_superadmin).
 DEMO_PASSWORD = "bolo-demo"
 DEMO_CODE = "123456"
 DEMO_APPLICANTS = ("9000000001", "9000000002")
@@ -90,10 +92,39 @@ class Accounts:
             self.db.execute("DELETE FROM users WHERE demo=1")
             self.db.commit()
             return
+        # Demo accounts that are no longer demo accounts (the old public super-admin) go, even from a
+        # database restored from a backup.
+        for r in self.db.execute("SELECT email FROM users WHERE demo=1").fetchall():
+            if r["email"] not in DEMO_STAFF:
+                self.db.execute("DELETE FROM users WHERE email=?", (r["email"],))
+                self.db.execute("DELETE FROM tokens WHERE email=?", (r["email"],))
         for email, (oid, role) in DEMO_STAFF.items():
             if not self.db.execute("SELECT 1 FROM users WHERE email=?", (email,)).fetchone():
                 self.add_user(email, DEMO_PASSWORD, oid, role, demo=True)
         self.db.commit()
+
+    def ensure_superadmin(self, email: str | None, password: str | None) -> bool:
+        """The one super-admin, from server settings. Its password is stored only as a salted hash and
+        is updated when the setting changes. No setting: no super-admin exists."""
+        email = (email or "").strip().lower()
+        if not email or not password:
+            for r in self.db.execute("SELECT email FROM users WHERE role='superadmin'").fetchall():
+                self.db.execute("DELETE FROM tokens WHERE email=?", (r["email"],))
+            self.db.execute("DELETE FROM users WHERE role='superadmin'")
+            self.db.commit()
+            return False
+        if len(password) < 12:
+            raise ValueError("BOLO_SUPERADMIN_PASSWORD must be at least 12 characters")
+        for r in self.db.execute("SELECT email FROM users WHERE role='superadmin' AND email<>?", (email,)).fetchall():
+            self.db.execute("DELETE FROM tokens WHERE email=?", (r["email"],))
+            self.db.execute("DELETE FROM users WHERE email=?", (r["email"],))
+        self.db.execute("INSERT OR IGNORE INTO orgs VALUES ('bolo', 'Bolo')")
+        r = self.db.execute("SELECT salt, pw_hash FROM users WHERE email=?", (email,)).fetchone()
+        if not (r and hmac.compare_digest(_hash_pw(password, bytes.fromhex(r["salt"])), r["pw_hash"])):
+            self.db.execute("DELETE FROM tokens WHERE email=?", (email,))  # new password: sign everyone out
+            self.add_user(email, password, "bolo", "superadmin")
+        self.db.commit()
+        return True
 
     def add_user(self, email: str, password: str, org_id: str, role: str, demo: bool = False) -> None:
         # demo accounts: salt derived from the email, so the (public) demo hash is computed once per process

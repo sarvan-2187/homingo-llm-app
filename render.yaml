@@ -19,6 +19,14 @@ services:
         value: "1"
       - key: BOLO_AUTH
         value: "1"
+      - key: BOLO_SUPERADMIN_EMAIL     # the only super-admin; leave empty for none
+        sync: false
+      - key: BOLO_SUPERADMIN_PASSWORD  # at least 12 characters, never shown on the site
+        sync: false
+      - key: BOLO_SERVICE_TOKEN        # the voice bot and filler send this to run calls; generateValue makes one
+        generateValue: true
+      - key: BOLO_MAX_LIVE_CALLS
+        value: "5"
       - key: BOLO_DEMO_ACCOUNTS   # judges sign in with the demo accounts shown on /login
         value: "1"
       - key: BOLO_DEMO_DATA

@@ -47,6 +47,7 @@ class State:
     calls: dict[str, LiveCall]
     accounts: "Accounts"  # noqa: F821 - set in lifespan
     access_log: "AccessLog"  # noqa: F821 - who opened which application (set in lifespan)
+    metrics: "Metrics"  # noqa: F821 - call and turn measurements (set in lifespan)
     backup: "Backup"  # noqa: F821 - backup and restore of the data folder (set in lifespan)
     router: Router | None = None            # conversation (strongest models first)
     translate_router: Router | None = None  # dashboard translation (can be cheaper/faster providers)
@@ -94,6 +95,7 @@ async def lifespan(app: FastAPI):
     demo_accounts = os.getenv("BOLO_DEMO_ACCOUNTS", "1") != "0"  # 0 on any real deployment
     state.accounts.demo = demo_accounts
     state.accounts.seed_demo(staff=demo_accounts)
+    state.accounts.ensure_superadmin(os.getenv("BOLO_SUPERADMIN_EMAIL"), os.getenv("BOLO_SUPERADMIN_PASSWORD"))
     if os.getenv("BOLO_DEMO_DATA", "1") != "0":  # demo applications for the demo applicant numbers
         from .demo import seed_demo_calls
 
@@ -111,6 +113,9 @@ async def lifespan(app: FastAPI):
     from . import privacy
 
     state.access_log = privacy.AccessLog(state.store.db)
+    from .metrics import Metrics
+
+    state.metrics = Metrics(state.store.db)
     watcher = asyncio.create_task(_watch_loop())
     retention = asyncio.create_task(_retention_loop(forget_in_memory))
     backups = asyncio.create_task(_backup_loop())
@@ -324,16 +329,22 @@ def _after_turn(c: LiveCall, first_new_line: int) -> None:
 _DONE = object()
 
 
-async def _run_turn(c: LiveCall, gen: AsyncIterator[str], out: asyncio.Queue) -> None:
+async def _run_turn(c: LiveCall, gen: AsyncIterator[str], out: asyncio.Queue, kind: str = "turn") -> None:
     """Run one agent turn to completion, even if the HTTP client goes away.
 
     When a caller interrupts, the voice pipeline drops the stream. The turn must
     still finish so tool calls get their results and the Claude history stays valid.
     """
+    import time as _time
+
     async with c.lock:
         start = len(c.session.transcript)
+        t0, first = _time.monotonic(), None
+        rounds0, fails0 = getattr(c.agent, "rounds", 0), getattr(c.agent, "failovers", 0)
         try:
             async for chunk in gen:
+                if first is None and chunk.strip():
+                    first = _time.monotonic()
                 out.put_nowait(chunk)
             if getattr(c.session, "pending_form", None):  # menu line: the caller just picked a form
                 _swap_to_form(c)
@@ -347,11 +358,24 @@ async def _run_turn(c: LiveCall, gen: AsyncIterator[str], out: asyncio.Queue) ->
         finally:
             out.put_nowait(_DONE)
             _after_turn(c, start)
+            _record_turn(c, kind, t0, first, _time.monotonic(), rounds0, fails0)
 
 
-async def _stream(c: LiveCall, gen: AsyncIterator[str]) -> AsyncIterator[bytes]:
+def _record_turn(c: LiveCall, kind: str, t0: float, first: float | None, end: float,
+                 rounds0: int, fails0: int) -> None:
+    """Backend timing for one turn (never breaks a call)."""
+    try:
+        state.metrics.record_turn(
+            c.session, "backend", kind, first_text_ms=round((first - t0) * 1000, 1) if first else None,
+            total_ms=round((end - t0) * 1000, 1), provider=(c.session.llm or {}).get("provider"),
+            rounds=getattr(c.agent, "rounds", 0) - rounds0, failovers=getattr(c.agent, "failovers", 0) - fails0)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("turn metrics not recorded: %s", exc)
+
+
+async def _stream(c: LiveCall, gen: AsyncIterator[str], kind: str = "turn") -> AsyncIterator[bytes]:
     out: asyncio.Queue = asyncio.Queue()
-    task = asyncio.create_task(_run_turn(c, gen, out))
+    task = asyncio.create_task(_run_turn(c, gen, out, kind))
     c.tasks.add(task)
     task.add_done_callback(c.tasks.discard)
     while (chunk := await out.get()) is not _DONE:
@@ -635,7 +659,7 @@ def form_hints(form_id: str) -> dict:
 
 
 @app.api_route("/api/missed-call", methods=["GET", "POST"])
-def missed_call(number: str) -> dict:
+def missed_call(number: str, p: Principal = Depends(auth.machine)) -> dict:
     """Asterisk reports a missed call; schedule a free callback that connects the caller to Bolo."""
     from . import callback
 
@@ -1088,7 +1112,9 @@ def _start_builder(body: StartCall) -> dict:
 
 
 @app.post("/api/builder/calls")
-def start_builder_call(body: StartCall) -> dict:
+def start_builder_call(body: StartCall, p: Principal = Depends(auth.service_or_staff)) -> dict:
+    if p is not auth.SERVICE:
+        body.caller = None
     return _start_builder(body)
 
 
@@ -1110,11 +1136,44 @@ def put_active_language(body: LineLanguage, p: Principal = Depends(auth.superadm
     return {"language": body.language}
 
 
+def _staff_test_call(body: StartCall, p: Principal) -> None:
+    """Staff start typed test calls from the dashboard: only on their own organisation's forms, and
+    never as a caller number (that would let anyone pick up a stranger's unfinished application)."""
+    body.caller, body.dialed = None, None
+    if p.kind == "superadmin":
+        return
+    fid = body.form_id or get_active_form_id()
+    if fid in (BUILDER_FORM, MENU_FORM):
+        raise HTTPException(403, "Pick one of your own forms for a test call")
+    try:
+        org = load_form(fid).org_id
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    if org != p.org_id:
+        raise HTTPException(403, "Pick one of your own forms for a test call")
+    body.form_id = fid
+
+
+def _call_access(call_id: str, p: Principal) -> None:
+    """The voice bot and filler may run any call; staff only their organisation's."""
+    if p is not auth.SERVICE:
+        _check_call_org(call_id, p)
+
+
 @app.post("/api/calls")
-def start_call(body: StartCall) -> dict:
+def start_call(body: StartCall, p: Principal = Depends(auth.service_or_staff)) -> dict:
     from .schema import APPLICANT_LINE, ORG_LINE, form_for_code
 
     from .schema import line_language_fixed
+
+    if p is not auth.SERVICE:
+        _staff_test_call(body, p)
+    import time as _time
+
+    live_now = sum(1 for c in state.calls.values()  # a call stuck "active" for an hour no longer counts
+                   if c.session.status == "active" and _time.time() - c.session.started_at < 3600)
+    if live_now >= int(os.getenv("BOLO_MAX_LIVE_CALLS", "20")):  # each call spends AI credit
+        raise HTTPException(429, "Too many calls at once. Try again in a minute.")
 
     # A language sent by the voice bot or fixed on the dashboard locks the call; "ask" and the unset
     # default (Hindi greeting) let the caller choose.
@@ -1353,8 +1412,9 @@ def set_status(call_id: str, body: OrgStatus, p: Principal = Depends(auth.staff)
 
 
 @app.get("/api/calls/{call_id}/brief")
-def call_brief(call_id: str) -> dict:
-    """What the voice bot needs between turns. No answers, so it needs no sign-in."""
+def call_brief(call_id: str, p: Principal = Depends(auth.service_or_staff)) -> dict:
+    """What the voice bot needs between turns (no answers)."""
+    _call_access(call_id, p)
     snap = state.store.load_snapshot(call_id)
     if not snap:
         raise HTTPException(404, f"No call {call_id}")
@@ -1367,13 +1427,15 @@ def _check_call_org(call_id: str, p: Principal) -> None:
 
 
 @app.post("/api/calls/{call_id}/greet")
-async def greet(call_id: str) -> StreamingResponse:
+async def greet(call_id: str, p: Principal = Depends(auth.service_or_staff)) -> StreamingResponse:
+    _call_access(call_id, p)
     c = live(call_id)
-    return StreamingResponse(_stream(c, c.agent.greet()), media_type="text/plain; charset=utf-8")
+    return StreamingResponse(_stream(c, c.agent.greet(), "greet"), media_type="text/plain; charset=utf-8")
 
 
 @app.post("/api/calls/{call_id}/turn")
-async def turn(call_id: str, body: Turn) -> StreamingResponse:
+async def turn(call_id: str, body: Turn, p: Principal = Depends(auth.service_or_staff)) -> StreamingResponse:
+    _call_access(call_id, p)
     c = live(call_id)
     if body.lang:
         c.session.set_language(body.lang, source="keypad" if body.lang_source == "keypad" else "stt")
@@ -1381,8 +1443,11 @@ async def turn(call_id: str, body: Turn) -> StreamingResponse:
 
 
 @app.post("/api/calls/{call_id}/end")
-def end_call(call_id: str) -> dict:
+def end_call(call_id: str, p: Principal = Depends(auth.service_or_staff)) -> dict:
+    _call_access(call_id, p)
     c = live(call_id)
+    if c.session.awaiting_consent():  # hung up before agreeing: keep only an anonymous stub
+        c.session.decline("no_form" if c.session.form.form_id == MENU_FORM else "hung_up")
     c.session.end()
     state.store.save(c.session)  # keep in memory so the PDF stays downloadable (MVP)
     return c.session.snapshot()
@@ -1395,7 +1460,7 @@ class Typed(BaseModel):
 
 
 @app.post("/api/calls/{call_id}/typed")
-def typed(call_id: str, body: Typed) -> dict:
+def typed(call_id: str, body: Typed, p: Principal = Depends(auth.machine)) -> dict:
     """The filler reports what it typed into the real web form (for backstage and the dashboard)."""
     c = state.calls.get(call_id)
     snap = None if c else state.store.load_snapshot(call_id)
@@ -1406,6 +1471,30 @@ def typed(call_id: str, body: Typed) -> dict:
         state.store.save(c.session)
     bus.publish(call_id, {"type": "typed", "call_id": call_id, **body.model_dump()})
     return {"ok": True}
+
+
+class VoiceTiming(BaseModel):
+    """The voice bot's timing of one turn, in milliseconds from the end of the caller's speech."""
+    stt_ms: float | None = None          # to the final transcript
+    first_text_ms: float | None = None   # to the backend's first words
+    first_audio_ms: float | None = None  # to the first audio of the reply
+    kind: Literal["turn", "greet"] = "turn"
+
+
+@app.post("/api/calls/{call_id}/timing")
+def call_timing(call_id: str, body: VoiceTiming, p: Principal = Depends(auth.machine)) -> dict:
+    c = live(call_id)
+    clean = {k: (v if v is not None and 0 <= v < 120_000 else None)
+             for k, v in body.model_dump(exclude={"kind"}).items()}
+    state.metrics.record_turn(c.session, "voice", body.kind, total_ms=clean["first_audio_ms"], **clean)
+    return {"ok": True}
+
+
+@app.get("/api/metrics")
+def metrics(days: int = 30, org_id: str | None = None, p: Principal = Depends(auth.staff)) -> dict:
+    """Measured call outcomes and latency for the organisation (the super-admin: all, or one org_id)."""
+    scope = auth.scope(p) if p.kind != "superadmin" else org_id
+    return state.metrics.summary(scope, days=min(max(days, 1), 365))
 
 
 class OfficerAction(BaseModel):
@@ -1546,7 +1635,9 @@ def get_public_url() -> dict:
 
 
 @app.put("/api/public-url")
-def put_public_url(body: PublicUrl) -> dict:
+def put_public_url(body: PublicUrl, p: Principal = Depends(auth.service_or_staff)) -> dict:
+    if p is not auth.SERVICE and p.kind != "superadmin":  # ID-photo links point here: never a stranger's site
+        raise HTTPException(403, "Only the tunnel script or the super-admin sets the public address")
     from . import docs
 
     docs.set_public_url(body.url)
@@ -1575,7 +1666,7 @@ def _event_visible(p: Principal, ev: dict) -> bool:
 
 
 async def _pump(ws: WebSocket, topic: str) -> None:
-    p = auth.ws_principal(ws.query_params.get("token"))
+    p = auth.ws_principal(ws.query_params.get("token"), ws)
     if p is None:
         await ws.close(code=1008)
         return

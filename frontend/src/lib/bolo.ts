@@ -50,6 +50,7 @@ export type Call = {
   org_status_reason?: string | null;
   status_history?: { status: OrgStatus; reason: string | null; at: number; by: string | null }[];
   consent_at?: number | null;
+  awaiting_consent?: boolean; // the caller has not agreed yet: no number or transcript is shown or stored
   deleted_at?: number;
   reference: string | null;
   handoff_reason: string | null;
@@ -150,7 +151,7 @@ export type BoloEvent =
   | { type: "typed"; call_id: string; field_id: string | null; status: string; detail?: string | null }
   | ({ type: "lookup"; call_id: string; field_id: string } & Lookup)
   | { type: "status"; call_id: string; status: OrgStatus; reason: string | null; history: Call["status_history"] }
-  | { type: "consent"; call_id: string; agreed: boolean }
+  | { type: "consent"; call_id: string; agreed: boolean; caller?: string | null }
   | { type: "forms_changed"; call_id: string; form_id: string };
 
 export type Calls = Record<string, Call>;
@@ -176,8 +177,11 @@ export function applyEvent(calls: Calls, ev: BoloEvent): Calls {
       next.status_history = ev.history ?? next.status_history;
       break;
     case "consent":
-      if (ev.agreed) next.consent_at = Date.now() / 1000;
-      else {
+      if (ev.agreed) {
+        next.consent_at = Date.now() / 1000;
+        next.awaiting_consent = false;
+        next.caller = ev.caller ?? next.caller;
+      } else {
         next.status = "declined";
         next.transcript = [];
       }
